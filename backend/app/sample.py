@@ -1,0 +1,324 @@
+"""Sample data generator: one coherent fake investigation scenario.
+
+Storyline (fictional): user ``a.khan`` on host ``WS-FINANCE-07`` works a
+normal Friday, logs off, then late at night there is a failed-logon burst
+from an external IP, a successful RDP logon, visits to file-sharing/paste
+sites, a suspicious executable run from Downloads, and a shortcut to a
+removable USB drive — the classic shape of an after-hours intrusion with
+possible data staging.
+
+The writers below produce *valid* uncompressed Prefetch files, Shell
+Links and a Chrome History database that the real parsers read, so the
+sample set exercises the full pipeline on any OS.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import struct
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .common import datetime_to_chrome_time, datetime_to_filetime
+from .db import ArtifactStore
+from .ingest import ingest_path
+
+SAMPLE_DIR = Path(__file__).resolve().parent.parent / "sample_data"
+
+USER = "a.khan"
+HOST = "WS-FINANCE-07"
+EXTERNAL_IP = "185.220.101.47"
+
+
+def _dt(hour: int, minute: int, day: int = 18) -> datetime:
+    """Scenario clock: Friday 18 Dec 2026, UTC."""
+    return datetime(2026, 12, day, hour, minute, tzinfo=timezone.utc)
+
+
+# ----------------------------------------------------------------------
+# Writers (valid file structures the parsers consume)
+# ----------------------------------------------------------------------
+
+def write_prefetch(
+    path: Path,
+    exe_name: str,
+    run_count: int,
+    last_run_times: list[datetime],
+    referenced_paths: list[str],
+    version: int = 30,
+) -> Path:
+    """Write a valid uncompressed Prefetch file."""
+    strings_blob = b"".join(
+        p.encode("utf-16-le") + b"\x00\x00" for p in referenced_paths
+    ) + b"\x00\x00"
+    strings_offset = 0x100
+    file_size = strings_offset + len(strings_blob)
+
+    buf = bytearray(file_size)
+    struct.pack_into("<I", buf, 0x00, version)
+    buf[0x04:0x08] = b"SCCA"
+    struct.pack_into("<I", buf, 0x0C, file_size)
+    name_bytes = exe_name.encode("utf-16-le")[:58]
+    buf[0x10 : 0x10 + len(name_bytes)] = name_bytes
+    struct.pack_into("<I", buf, 0x4C, 0x1A2B3C4D)  # prefetch hash (sample value)
+    # File information: filename-strings location lives at 0x64/0x68.
+    struct.pack_into("<I", buf, 0x64, strings_offset)
+    struct.pack_into("<I", buf, 0x68, len(strings_blob))
+
+    if version == 17:
+        struct.pack_into("<Q", buf, 0x78, datetime_to_filetime(last_run_times[0]))
+        struct.pack_into("<I", buf, 0x90, run_count)
+    elif version == 23:
+        struct.pack_into("<Q", buf, 0x80, datetime_to_filetime(last_run_times[0]))
+        struct.pack_into("<I", buf, 0x98, run_count)
+    else:  # 26 / 30 / 31: eight last-run slots
+        for i, run_time in enumerate(last_run_times[:8]):
+            struct.pack_into("<Q", buf, 0x80 + 8 * i, datetime_to_filetime(run_time))
+        struct.pack_into("<I", buf, 0xD0, run_count)
+
+    buf[strings_offset : strings_offset + len(strings_blob)] = strings_blob
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(bytes(buf))
+    return path
+
+
+def write_lnk(
+    path: Path,
+    target_path: str,
+    creation: datetime,
+    access: datetime,
+    write: datetime,
+    target_size: int,
+    drive_type: int = 3,
+    volume_label: str = "Windows",
+    volume_serial: int = 0x5A3F19C2,
+    working_directory: str | None = None,
+) -> Path:
+    """Write a valid Shell Link (.lnk) file with LinkInfo + volume info."""
+    flags = 0x02 | 0x80  # HasLinkInfo | IsUnicode
+    if working_directory:
+        flags |= 0x10  # HasWorkingDir
+
+    header = bytearray(0x4C)
+    struct.pack_into("<I", header, 0x00, 0x4C)
+    header[0x04:0x14] = bytes.fromhex("0114020000000000c000000000000046")
+    struct.pack_into("<I", header, 0x14, flags)
+    struct.pack_into("<I", header, 0x18, 0x20)  # FILE_ATTRIBUTE_ARCHIVE
+    struct.pack_into("<Q", header, 0x1C, datetime_to_filetime(creation))
+    struct.pack_into("<Q", header, 0x24, datetime_to_filetime(access))
+    struct.pack_into("<Q", header, 0x2C, datetime_to_filetime(write))
+    struct.pack_into("<I", header, 0x34, target_size)
+    struct.pack_into("<I", header, 0x3C, 1)  # SW_SHOWNORMAL
+
+    # VolumeID block
+    label_bytes = volume_label.encode("cp1252") + b"\x00"
+    volume = bytearray(0x10 + len(label_bytes))
+    struct.pack_into("<I", volume, 0x00, len(volume))
+    struct.pack_into("<I", volume, 0x04, drive_type)
+    struct.pack_into("<I", volume, 0x08, volume_serial)
+    struct.pack_into("<I", volume, 0x0C, 0x10)  # label offset (ANSI)
+    volume[0x10:] = label_bytes
+
+    # LinkInfo: 0x24-byte header, then VolumeID, ANSI path, ANSI suffix,
+    # UTF-16 path, UTF-16 suffix.
+    ansi_path = target_path.encode("cp1252") + b"\x00"
+    ansi_suffix = b"\x00"
+    wide_path = target_path.encode("utf-16-le") + b"\x00\x00"
+    wide_suffix = b"\x00\x00"
+    header_size = 0x24
+    volume_offset = header_size
+    ansi_path_offset = volume_offset + len(volume)
+    ansi_suffix_offset = ansi_path_offset + len(ansi_path)
+    wide_path_offset = ansi_suffix_offset + len(ansi_suffix)
+    wide_suffix_offset = wide_path_offset + len(wide_path)
+    link_info_size = wide_suffix_offset + len(wide_suffix)
+
+    link_info = bytearray(link_info_size)
+    struct.pack_into("<I", link_info, 0x00, link_info_size)
+    struct.pack_into("<I", link_info, 0x04, header_size)
+    struct.pack_into("<I", link_info, 0x08, 0x01)  # VolumeIDAndLocalBasePath
+    struct.pack_into("<I", link_info, 0x0C, volume_offset)
+    struct.pack_into("<I", link_info, 0x10, ansi_path_offset)
+    struct.pack_into("<I", link_info, 0x14, 0)  # no network link
+    struct.pack_into("<I", link_info, 0x18, ansi_suffix_offset)
+    struct.pack_into("<I", link_info, 0x1C, wide_path_offset)
+    struct.pack_into("<I", link_info, 0x20, wide_suffix_offset)
+    link_info[volume_offset : volume_offset + len(volume)] = volume
+    link_info[ansi_path_offset : ansi_path_offset + len(ansi_path)] = ansi_path
+    link_info[ansi_suffix_offset : ansi_suffix_offset + len(ansi_suffix)] = ansi_suffix
+    link_info[wide_path_offset : wide_path_offset + len(wide_path)] = wide_path
+    link_info[wide_suffix_offset : wide_suffix_offset + len(wide_suffix)] = wide_suffix
+
+    string_data = b""
+    if working_directory:
+        encoded = working_directory.encode("utf-16-le")
+        string_data = struct.pack("<H", len(working_directory)) + encoded
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(bytes(header) + bytes(link_info) + string_data)
+    return path
+
+
+def write_browser_history(path: Path, visits: list[dict]) -> Path:
+    """Write a Chrome-style History SQLite database."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        path.unlink()
+    conn = sqlite3.connect(str(path))
+    try:
+        conn.executescript(
+            """
+            CREATE TABLE urls (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                url LONGVARCHAR,
+                title LONGVARCHAR,
+                visit_count INTEGER DEFAULT 0 NOT NULL,
+                typed_count INTEGER DEFAULT 0 NOT NULL,
+                last_visit_time INTEGER NOT NULL,
+                hidden INTEGER DEFAULT 0 NOT NULL
+            );
+            CREATE TABLE visits (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                url INTEGER NOT NULL,
+                visit_time INTEGER NOT NULL,
+                from_visit INTEGER,
+                transition INTEGER DEFAULT 0 NOT NULL
+            );
+            """
+        )
+        for visit in visits:
+            chrome_time = datetime_to_chrome_time(visit["visited_at"])
+            cursor = conn.execute(
+                "INSERT INTO urls (url, title, visit_count, typed_count,"
+                " last_visit_time, hidden) VALUES (?, ?, ?, 0, ?, 0)",
+                (visit["url"], visit["title"], visit["visit_count"], chrome_time),
+            )
+            conn.execute(
+                "INSERT INTO visits (url, visit_time, from_visit, transition)"
+                " VALUES (?, ?, 0, 0)",
+                (cursor.lastrowid, chrome_time),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+    return path
+
+
+# ----------------------------------------------------------------------
+# Scenario
+# ----------------------------------------------------------------------
+
+def generate_sample_data(base_dir: Path = SAMPLE_DIR, force: bool = False) -> Path:
+    """Generate the sample evidence set under *base_dir*.
+
+    Existing files are kept (so re-loading never duplicates records)
+    unless *force* is set.
+    """
+    marker = base_dir / "logon_events.json"
+    if marker.exists() and not force:
+        return base_dir
+    base_dir.mkdir(parents=True, exist_ok=True)
+
+    office = r"C:\Program Files\Microsoft Office\root\Office16"
+    system32 = r"C:\Windows\System32"
+
+    # --- Prefetch: two normal apps + one suspicious download execution
+    write_prefetch(
+        base_dir / "Prefetch" / "OUTLOOK.EXE-1A2B3C4D.pf",
+        "OUTLOOK.EXE",
+        run_count=142,
+        last_run_times=[_dt(9, 40), _dt(9, 5, day=17), _dt(9, 12, day=16)],
+        referenced_paths=[rf"{office}\OUTLOOK.EXE", rf"{system32}\NTDLL.DLL",
+                          rf"{system32}\KERNEL32.DLL"],
+    )
+    write_prefetch(
+        base_dir / "Prefetch" / "EXCEL.EXE-5E6F7A8B.pf",
+        "EXCEL.EXE",
+        run_count=87,
+        last_run_times=[_dt(11, 5), _dt(14, 22, day=17)],
+        referenced_paths=[rf"{office}\EXCEL.EXE", rf"{system32}\NTDLL.DLL"],
+    )
+    write_prefetch(
+        base_dir / "Prefetch" / "INVOICE_VIEWER.EXE-9C8D7E6F.pf",
+        "INVOICE_VIEWER.EXE",
+        run_count=1,
+        last_run_times=[_dt(23, 31)],
+        referenced_paths=[
+            rf"C:\Users\{USER}\Downloads\INVOICE_VIEWER.EXE",
+            rf"{system32}\NTDLL.DLL",
+            rf"C:\Users\{USER}\AppData\Local\Temp\update_cache.dll",
+        ],
+    )
+
+    # --- Shortcuts: normal document, USB target, Downloads executable
+    write_lnk(
+        base_dir / "Recent" / "Q4_Budget_Report.lnk",
+        rf"C:\Users\{USER}\Documents\Q4_Budget_Report.xlsx",
+        creation=_dt(13, 30), access=_dt(13, 30), write=_dt(13, 28),
+        target_size=248_120, drive_type=3, volume_label="Windows",
+        working_directory=rf"C:\Users\{USER}\Documents",
+    )
+    write_lnk(
+        base_dir / "Recent" / "client_data_2026.lnk",
+        r"E:\backup\client_data_2026.zip",
+        creation=_dt(23, 35), access=_dt(23, 35), write=_dt(23, 34),
+        target_size=84_221_952, drive_type=2, volume_label="USB BACKUP",
+        volume_serial=0x77AA10FE,
+    )
+    write_lnk(
+        base_dir / "Recent" / "INVOICE_VIEWER.lnk",
+        rf"C:\Users\{USER}\Downloads\INVOICE_VIEWER.EXE",
+        creation=_dt(23, 37), access=_dt(23, 37), write=_dt(23, 30),
+        target_size=1_204_224, drive_type=3, volume_label="Windows",
+        working_directory=rf"C:\Users\{USER}\Downloads",
+    )
+
+    # --- Browser history: normal work + late-night file-sharing/paste
+    write_browser_history(
+        base_dir / "History",
+        [
+            {"url": "https://intranet.example-corp.local/dashboard",
+             "title": "Finance Dashboard", "visit_count": 14, "visited_at": _dt(9, 15)},
+            {"url": "https://www.bbc.com/news",
+             "title": "BBC News", "visit_count": 3, "visited_at": _dt(10, 22)},
+            {"url": "https://learn.microsoft.com/en-us/windows/security/",
+             "title": "Windows security documentation", "visit_count": 2,
+             "visited_at": _dt(15, 45)},
+            {"url": "https://mega.nz/folder/sample-archive",
+             "title": "MEGA", "visit_count": 1, "visited_at": _dt(23, 24)},
+            {"url": "https://pastebin.com/raw/sample-notes",
+             "title": "Pastebin", "visit_count": 1, "visited_at": _dt(23, 26)},
+        ],
+    )
+
+    # --- Logon events: normal day, then after-hours burst + RDP success
+    def event(event_id, hour, minute, logon_type, ip):
+        return {
+            "event_id": event_id,
+            "timestamp": _dt(hour, minute).isoformat(),
+            "target_user": USER,
+            "ip_address": ip,
+            "logon_type": logon_type,
+            "workstation": HOST,
+        }
+
+    events = [
+        event(4624, 8, 57, 2, "-"),               # morning console logon
+        event(4634, 17, 58, 2, "-"),              # end-of-day logoff
+        event(4625, 23, 14, 10, EXTERNAL_IP),     # failed-logon burst ...
+        event(4625, 23, 15, 10, EXTERNAL_IP),
+        event(4625, 23, 17, 10, EXTERNAL_IP),
+        event(4625, 23, 19, 10, EXTERNAL_IP),
+        event(4624, 23, 20, 10, EXTERNAL_IP),     # ... then RDP success
+        event(4672, 23, 20, None, EXTERNAL_IP),   # special privileges
+        event(4634, 23, 52, 10, EXTERNAL_IP),     # logoff
+    ]
+    marker.write_text(json.dumps(events, indent=2), encoding="utf-8")
+    return base_dir
+
+
+def load_sample_data(store: ArtifactStore, base_dir: Path = SAMPLE_DIR) -> dict:
+    """Generate (if needed) and ingest the sample set into *store*."""
+    generate_sample_data(base_dir)
+    return ingest_path(store, base_dir)

@@ -1,0 +1,74 @@
+[
+  {
+    "event_id": 4624,
+    "timestamp": "2026-12-18T08:57:00+00:00",
+    "target_user": "a.khan",
+    "ip_address": "-",
+    "logon_type": 2,
+    "workstation": "WS-FINANCE-07"
+  },
+  {
+    "event_id": 4634,
+    "timestamp": "2026-12-18T17:58:00+00:00",
+    "target_user": "a.khan",
+    "ip_address": "-",
+    "logon_type": 2,
+    "workstation": "WS-FINANCE-07"
+  },
+  {
+    "event_id": 4625,
+    "timestamp": "2026-12-18T23:14:00+00:00",
+    "target_user": "a.khan",
+    "ip_address": "185.220.101.47",
+    "logon_type": 10,
+    "workstation": "WS-FINANCE-07"
+  },
+  {
+    "event_id": 4625,
+    "timestamp": "2026-12-18T23:15:00+00:00",
+    "target_user": "a.khan",
+    "ip_address": "185.220.101.47",
+    "logon_type": 10,
+    "workstation": "WS-FINANCE-07"
+  },
+  {
+    "event_id": 4625,
+    "timestamp": "2026-12-18T23:17:00+00:00",
+    "target_user": "a.khan",
+    "ip_address": "185.220.101.47",
+    "logon_type": 10,
+    "workstation": "WS-FINANCE-07"
+  },
+  {
+    "event_id": 4625,
+    "timestamp": "2026-12-18T23:19:00+00:00",
+    "target_user": "a.khan",
+    "ip_address": "185.220.101.47",
+    "logon_type": 10,
+    "workstation": "WS-FINANCE-07"
+  },
+  {
+    "event_id": 4624,
+    "timestamp": "2026-12-18T23:20:00+00:00",
+    "target_user": "a.khan",
+    "ip_address": "185.220.101.47",
+    "logon_type": 10,
+    "workstation": "WS-FINANCE-07"
+  },
+  {
+    "event_id": 4672,
+    "timestamp": "2026-12-18T23:20:00+00:00",
+    "target_user": "a.khan",
+    "ip_address": "185.220.101.47",
+    "logon_type": null,
+    "workstation": "WS-FINANCE-07"
+  },
+  {
+    "event_id": 4634,
+    "timestamp": "2026-12-18T23:52:00+00:00",
+    "target_user": "a.khan",
+    "ip_address": "185.220.101.47",
+    "logon_type": 10,
+    "workstation": "WS-FINANCE-07"
+  }
+]
