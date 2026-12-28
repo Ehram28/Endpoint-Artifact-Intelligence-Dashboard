@@ -2,12 +2,12 @@
 
 A digital forensics (DFIR) tool that collects Windows endpoint artifacts,
 normalises them into one model, flags suspicious activity with explainable
-rules, and serves everything through a REST API — ready for an
-investigation dashboard front end.
+rules, and presents everything in an investigator dashboard backed by a
+REST API.
 
 Built by **Rizwan Ahmed** (BS Software Engineering, Mirpur University of
-Science and Technology) as part of a DFIR portfolio. Phase 1 (this repo
-state) is the Python core engine; the Next.js dashboard is Phase 2.
+Science and Technology) as part of a DFIR portfolio. Phase 1 is the
+Python core engine; Phase 2 is the Next.js dashboard in `frontend/`.
 
 ## What it does
 
@@ -42,7 +42,7 @@ duplicate-safe ingest (re-ingesting the same file never duplicates rows).
   *.lnk ──┤   parsers          │  unified model       │   REST API   ┌────────────┐
   *.evtx ─┼─► (pure Python) ─► │  + flag rule engine  │ ───────────► │  Next.js   │
   History ┤                    │  + SQLite store      │   /api/...   │  dashboard │
-  *.json ─┘                    └──────────────────────┘              │  (Phase 2) │
+  *.json ─┘                    └──────────────────────┘              │            │
         CLI: python -m app.cli ingest / sample / stats               └────────────┘
 ```
 
@@ -73,6 +73,32 @@ curl "http://localhost:8000/api/timeline?type=evtx"
 ```
 
 Interactive API docs are at <http://localhost:8000/docs>.
+
+### Dashboard (frontend)
+
+Requires Node.js 20+. With the backend running on port 8000:
+
+```bash
+cd frontend
+npm install
+npm run dev        # development, http://localhost:3000
+# or production:
+npm run build && npm start
+```
+
+Open <http://localhost:3000>. The header shows live backend status;
+**Load sample data** fills the store with the sample scenario, and
+**Upload evidence** ingests `.pf` / `.lnk` / `.evtx` / `History` / JSON
+files (click or drag-and-drop). Views: **Overview** (totals, flagged
+count, per-source bars, flagged highlights), **Timeline** (chronological,
+grouped by date/hour, colour-coded by source, expandable detail), and
+**Artifact Explorer** (search, source filter, flagged-only toggle,
+pagination, full-record modal). If the backend is stopped, the page
+shows a "Backend offline" state and reconnects automatically; an empty
+store shows a guided empty state.
+
+The API base URL defaults to `http://localhost:8000` and can be changed
+with `NEXT_PUBLIC_API_URL` (see `frontend/.env.example`).
 
 ### Sample scenario
 
@@ -132,7 +158,21 @@ endpoint-artifact-intelligence-dashboard/
 │   │       └── browser.py   # Chrome/Edge History parser
 │   ├── sample_data/         # generated sample evidence
 │   └── tests/               # pytest suite (parsers, flags, DB, API)
-└── frontend/                # Phase 2 — Next.js dashboard (planned)
+└── frontend/                # Phase 2 — Next.js dashboard
+    ├── app/
+    │   ├── layout.tsx       # root layout + metadata
+    │   ├── page.tsx         # dashboard shell: tabs, states, actions
+    │   └── globals.css      # Tailwind v4 theme (dark DFIR palette)
+    ├── components/
+    │   ├── Header.tsx       # title, backend status, sample/upload
+    │   ├── Overview.tsx     # stat cards, per-source bars, flagged list
+    │   ├── Timeline.tsx     # grouped chronological timeline
+    │   ├── Explorer.tsx     # search/filter/pagination table
+    │   ├── ArtifactDetail.tsx  # full-record modal
+    │   └── ui.tsx           # badges, flag markers, detail renderer
+    └── lib/
+        ├── api.ts           # typed API client (NEXT_PUBLIC_API_URL)
+        └── format.ts        # timestamps, labels, per-type colours
 ```
 
 ## Tests
@@ -149,9 +189,9 @@ truth, the flag rules, ingest de-duplication, and every API endpoint.
 
 - **Phase 1 — Core engine (done):** four parsers, unified model, flag
   rules, SQLite store, CLI, REST API, sample scenario, test suite.
-- **Phase 2 — Dashboard:** Next.js front end — overview stats, unified
-  timeline visualisation, artifact explorer with search/filters, flagged
-  activity view.
+- **Phase 2 — Dashboard (done):** Next.js front end — overview stats,
+  unified timeline visualisation, artifact explorer with search/filters,
+  flagged activity view, sample-data loader and evidence upload.
 - **Phase 3 — Depth:** more parsers (Jump Lists, Registry
   UserAssist/USB history, Amcache/ShimCache), MAM/Xpress decompression
   for Windows 10/11 Prefetch, CSV/PDF investigation report export.
