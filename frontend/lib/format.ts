@@ -7,6 +7,8 @@ export const TYPE_LABELS: Record<string, string> = {
   lnk: "LNK / Recent",
   evtx: "Event Log",
   browser: "Browser",
+  jumplist: "Jump List",
+  registry: "Registry",
 };
 
 export const TYPE_DESCRIPTIONS: Record<string, string> = {
@@ -14,6 +16,8 @@ export const TYPE_DESCRIPTIONS: Record<string, string> = {
   lnk: "Shortcuts & recent files",
   evtx: "Logon events (4624/4625/4634/4672)",
   browser: "Chrome / Edge history",
+  jumplist: "Recent items per application",
+  registry: "UserAssist · USB · Run keys · RecentDocs",
 };
 
 /** Tailwind classes per source type (solid colours, no gradients). */
@@ -48,6 +52,20 @@ export const TYPE_STYLES: Record<
     border: "border-type-browser/40",
     dot: "bg-type-browser",
     bar: "bg-type-browser",
+  },
+  jumplist: {
+    text: "text-type-jumplist",
+    bg: "bg-type-jumplist/10",
+    border: "border-type-jumplist/40",
+    dot: "bg-type-jumplist",
+    bar: "bg-type-jumplist",
+  },
+  registry: {
+    text: "text-type-registry",
+    bg: "bg-type-registry/10",
+    border: "border-type-registry/40",
+    dot: "bg-type-registry",
+    bar: "bg-type-registry",
   },
 };
 

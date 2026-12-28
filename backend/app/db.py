@@ -138,14 +138,12 @@ class ArtifactStore:
             "latest": bounds["latest"],
         }
 
-    def list_artifacts(
-        self,
-        source_type: str | None = None,
-        search: str | None = None,
-        flagged_only: bool = False,
-        limit: int = 50,
-        offset: int = 0,
-    ) -> tuple[list[ArtifactRecord], int]:
+    @staticmethod
+    def _filter_clauses(
+        source_type: str | None,
+        search: str | None,
+        flagged_only: bool,
+    ) -> tuple[str, list]:
         clauses, params = [], []
         if source_type:
             clauses.append("source_type = ?")
@@ -156,6 +154,17 @@ class ArtifactStore:
             clauses.append("(title LIKE ? OR details LIKE ?)")
             params.extend([f"%{search}%", f"%{search}%"])
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        return where, params
+
+    def list_artifacts(
+        self,
+        source_type: str | None = None,
+        search: str | None = None,
+        flagged_only: bool = False,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[list[ArtifactRecord], int]:
+        where, params = self._filter_clauses(source_type, search, flagged_only)
         total = self._conn.execute(
             f"SELECT COUNT(*) FROM artifacts {where}", params
         ).fetchone()[0]
@@ -164,6 +173,19 @@ class ArtifactStore:
             [*params, limit, offset],
         ).fetchall()
         return [self._row_to_record(row) for row in rows], total
+
+    def export_artifacts(
+        self,
+        source_type: str | None = None,
+        search: str | None = None,
+        flagged_only: bool = False,
+    ) -> list[ArtifactRecord]:
+        """All artifacts matching the explorer filters, chronological."""
+        where, params = self._filter_clauses(source_type, search, flagged_only)
+        rows = self._conn.execute(
+            f"SELECT * FROM artifacts {where} ORDER BY timestamp ASC", params
+        ).fetchall()
+        return [self._row_to_record(row) for row in rows]
 
     def get_artifact(self, artifact_id: int) -> ArtifactRecord | None:
         row = self._conn.execute(

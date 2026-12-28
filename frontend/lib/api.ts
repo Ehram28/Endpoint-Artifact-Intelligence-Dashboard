@@ -1,5 +1,5 @@
 /**
- * API client for the Phase 1 FastAPI backend.
+ * API client for the FastAPI backend.
  *
  * Contract (backend/app/main.py + models.py):
  *   GET  /health                    -> { status, service }
@@ -7,6 +7,8 @@
  *   GET  /api/artifacts?...         -> { total, limit, offset, items }
  *   GET  /api/artifacts/{id}        -> Artifact
  *   GET  /api/timeline?...          -> { total, items }
+ *   GET  /api/export?format=csv|json (same filters as /api/artifacts)
+ *   GET  /api/report                -> PDF investigation report
  *   POST /api/ingest (multipart)    -> IngestResult
  *   POST /api/sample-data           -> SampleResult
  */
@@ -14,7 +16,14 @@
 export const API_BASE =
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
-export const SOURCE_TYPES = ["prefetch", "lnk", "evtx", "browser"] as const;
+export const SOURCE_TYPES = [
+  "prefetch",
+  "lnk",
+  "evtx",
+  "browser",
+  "jumplist",
+  "registry",
+] as const;
 export type SourceType = (typeof SOURCE_TYPES)[number];
 
 export interface Artifact {
@@ -134,4 +143,61 @@ export function ingestFile(file: File): Promise<IngestResult> {
   const form = new FormData();
   form.append("file", file);
   return request("/api/ingest", { method: "POST", body: form });
+}
+
+/** Download a backend file response via blob + object URL. */
+async function download(path: string, fallbackName: string): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, { cache: "no-store" });
+  } catch {
+    throw new ApiError(0, "Backend unreachable");
+  }
+  if (!res.ok) {
+    let detail = `Download failed (${res.status})`;
+    try {
+      const body = (await res.json()) as { detail?: string };
+      if (body.detail) detail = body.detail;
+    } catch {
+      /* keep default message */
+    }
+    throw new ApiError(res.status, detail);
+  }
+  const disposition = res.headers.get("Content-Disposition") ?? "";
+  const match = /filename="?([^";]+)"?/.exec(disposition);
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  try {
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = match?.[1] ?? fallbackName;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+export interface ExportQuery {
+  type?: string;
+  search?: string;
+  flagged?: boolean;
+}
+
+/** Export artifacts as CSV/JSON, respecting the explorer filters. */
+export function exportArtifacts(
+  format: "csv" | "json",
+  query: ExportQuery,
+): Promise<void> {
+  const params = new URLSearchParams({ format });
+  if (query.type) params.set("type", query.type);
+  if (query.search) params.set("search", query.search);
+  if (query.flagged) params.set("flagged", "true");
+  return download(`/api/export?${params.toString()}`, `artifacts.${format}`);
+}
+
+/** Download the PDF investigation report (all artifacts). */
+export function downloadReport(): Promise<void> {
+  return download("/api/report", "artifact-report.pdf");
 }

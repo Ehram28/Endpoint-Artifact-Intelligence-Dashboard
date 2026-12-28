@@ -1,0 +1,22 @@
+[
+  {
+    "timestamp": "2026-12-18T13:30:00+00:00",
+    "target_path": "C:\\Users\\a.khan\\Documents\\Q4_Budget_Report.xlsx",
+    "app_id": "1b4dd67f29cb1962",
+    "app_name": "Windows Explorer",
+    "pinned": false,
+    "hostname": "WS-FINANCE-07",
+    "entry_number": 1
+  },
+  {
+    "timestamp": "2026-12-18T23:35:00+00:00",
+    "target_path": "E:\\backup\\client_data_2026.zip",
+    "app_id": "1b4dd67f29cb1962",
+    "app_name": "Windows Explorer",
+    "pinned": false,
+    "hostname": "WS-FINANCE-07",
+    "entry_number": 2,
+    "drive_type": "Removable",
+    "volume_label": "USB BACKUP"
+  }
+]

@@ -5,12 +5,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   SOURCE_TYPES,
+  exportArtifacts,
   fetchArtifacts,
   type Artifact,
   type ArtifactPage,
 } from "@/lib/api";
 import { formatDateTime, typeLabel } from "@/lib/format";
 import { FlagBadge, TypeBadge } from "./ui";
+import type { ActionResult } from "./Header";
 
 const PAGE_SIZE = 15;
 
@@ -19,6 +21,7 @@ interface ExplorerProps {
   flaggedOnly: boolean;
   onFlaggedOnlyChange: (value: boolean) => void;
   onSelect: (artifact: Artifact) => void;
+  onNotice: (result: ActionResult) => void;
 }
 
 export default function Explorer({
@@ -26,6 +29,7 @@ export default function Explorer({
   flaggedOnly,
   onFlaggedOnlyChange,
   onSelect,
+  onNotice,
 }: ExplorerProps) {
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -34,6 +38,7 @@ export default function Explorer({
   const [result, setResult] = useState<ArtifactPage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [exporting, setExporting] = useState<"csv" | "json" | null>(null);
   const requestSeq = useRef(0);
 
   useEffect(() => {
@@ -75,6 +80,32 @@ export default function Explorer({
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const rangeStart = total === 0 ? 0 : page * PAGE_SIZE + 1;
   const rangeEnd = Math.min(total, (page + 1) * PAGE_SIZE);
+
+  const handleExport = useCallback(
+    async (format: "csv" | "json") => {
+      setExporting(format);
+      try {
+        await exportArtifacts(format, {
+          type: type || undefined,
+          search: debouncedSearch || undefined,
+          flagged: flaggedOnly,
+        });
+        onNotice({
+          kind: "success",
+          text: `Exported ${total} artifact${total === 1 ? "" : "s"} as ${format.toUpperCase()} (current filters applied).`,
+        });
+      } catch (e) {
+        onNotice({
+          kind: "error",
+          text: `Export failed: ${e instanceof Error ? e.message : "unknown error"}`,
+        });
+      } finally {
+        setExporting(null);
+      }
+    },
+    [type, debouncedSearch, flaggedOnly, total, onNotice],
+  );
+
 
   return (
     <div>
@@ -128,6 +159,24 @@ export default function Explorer({
           />
           Flagged only
         </label>
+
+        <div className="ms-auto flex items-center gap-1.5">
+          <span className="font-mono text-[11px] tracking-wide text-faint uppercase">
+            Export
+          </span>
+          {(["csv", "json"] as const).map((format) => (
+            <button
+              key={format}
+              type="button"
+              disabled={exporting !== null || total === 0}
+              onClick={() => void handleExport(format)}
+              className="rounded border border-line bg-panel px-2.5 py-1.5 text-xs font-medium text-fg transition-colors hover:border-accent/50 disabled:cursor-not-allowed disabled:opacity-40"
+              title={`Download the ${total} filtered artifacts as ${format.toUpperCase()}`}
+            >
+              {exporting === format ? "Exporting…" : format.toUpperCase()}
+            </button>
+          ))}
+        </div>
       </div>
 
       {error ? (

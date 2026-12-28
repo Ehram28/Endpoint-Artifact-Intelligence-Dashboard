@@ -16,6 +16,8 @@
   --color-type-lnk: #2dd4bf;
   --color-type-evtx: #a8b8ae;
   --color-type-browser: #fb923c;
+  --color-type-jumplist: #a78bfa;
+  --color-type-registry: #facc15;
 
   --font-sans: ui-sans-serif, system-ui, "Segoe UI", Roboto, Helvetica, Arial,
     sans-serif;

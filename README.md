@@ -7,16 +7,28 @@ REST API.
 
 Built by **Rizwan Ahmed** (BS Software Engineering, Mirpur University of
 Science and Technology) as part of a DFIR portfolio. Phase 1 is the
-Python core engine; Phase 2 is the Next.js dashboard in `frontend/`.
+Python core engine, Phase 2 the Next.js dashboard in `frontend/`, and
+Phase 3 adds Jump List + Registry parsers, MAM/Xpress Prefetch
+decompression, and CSV/JSON/PDF report export.
+
+## Screenshots
+
+![Overview — totals, per-source counts and flagged activity](docs/screenshots/overview.png)
+
+![Timeline — chronological, colour-coded by source](docs/screenshots/timeline.png)
+
+![Artifact Explorer — search, filters and CSV/JSON export](docs/screenshots/explorer.png)
 
 ## What it does
 
 | Artifact source | What is extracted |
 |---|---|
-| **Prefetch** (`.pf`) | Executable name + full path, run count, last run times (format versions 17/23/26/30/31), referenced files. MAM-compressed files (Windows 10/11) are detected and reported clearly. |
+| **Prefetch** (`.pf`) | Executable name + full path, run count, last run times (format versions 17/23/26/30/31), referenced files. MAM-compressed files (Windows 10/11) are decompressed with a pure-Python Xpress Huffman codec. |
 | **Shortcuts** (`.lnk`) | Target path, target creation/access/write times, target size, drive type, volume label + serial, working directory, arguments. |
 | **Event Logs** (`.evtx` / JSON) | Logon events 4624 (success), 4625 (failed), 4634 (logoff), 4672 (special logon) with user, source IP, logon type and workstation. Real `.evtx` files are read with `python-evtx`; a JSON import format carries the same fields. |
 | **Browser history** (Chrome/Edge `History`) | URL, page title, visit count, last visit time. The locked database is copied before reading, so live profiles are safe. |
+| **Jump Lists** (`*.automaticDestinations-ms`, `*.customDestinations-ms`) | Per-application recent items: embedded LNK streams parsed for target path/drive/volume, enriched with DestList metadata (hostname, entry number, last modification, pin status). DestList entries whose LNK stream is gone are still reported. |
+| **Registry hives** (`NTUSER.DAT`, `SYSTEM`, `SOFTWARE`) | UserAssist (ROT13-decoded program paths, run count, last execution), USBSTOR mass-storage history (device name + serial), Run/RunOnce autostart entries, RecentDocs (MRU order). |
 
 Every artifact becomes one normalised record — `source_type`, primary
 `timestamp` (UTC), human-readable `title`, structured `details`,
@@ -32,6 +44,11 @@ duplicate-safe ingest (re-ingesting the same file never duplicates rows).
   10 minutes (possible password guessing)
 - Browser visits to known **file-sharing / paste sites**
   (possible data exfiltration)
+- **Run-key autostart** entries pointing into Temp/AppData/Downloads
+  (possible persistence)
+- **USB mass-storage** device connections (correlate with file access)
+- Executables/scripts in **RecentDocs**, and Jump List targets in
+  suspicious locations or on removable media
 
 ## Architecture
 
@@ -42,8 +59,10 @@ duplicate-safe ingest (re-ingesting the same file never duplicates rows).
   *.lnk ──┤   parsers          │  unified model       │   REST API   ┌────────────┐
   *.evtx ─┼─► (pure Python) ─► │  + flag rule engine  │ ───────────► │  Next.js   │
   History ┤                    │  + SQLite store      │   /api/...   │  dashboard │
-  *.json ─┘                    └──────────────────────┘              │            │
-        CLI: python -m app.cli ingest / sample / stats               └────────────┘
+  JumpList┤                    │  + CSV/JSON/PDF      │              │            │
+  hives  ─┤                    │    report export     │              └────────────┘
+  *.json ─┘                    └──────────────────────┘
+        CLI: python -m app.cli ingest / sample / stats
 ```
 
 ## Quick start
@@ -87,13 +106,17 @@ npm run build && npm start
 ```
 
 Open <http://localhost:3000>. The header shows live backend status;
-**Load sample data** fills the store with the sample scenario, and
-**Upload evidence** ingests `.pf` / `.lnk` / `.evtx` / `History` / JSON
-files (click or drag-and-drop). Views: **Overview** (totals, flagged
-count, per-source bars, flagged highlights), **Timeline** (chronological,
+**Load sample data** fills the store with the sample scenario,
+**Upload evidence** ingests `.pf` / `.lnk` / `.evtx` / `History` /
+Jump List / registry hive / JSON files (click or drag-and-drop), and
+**PDF report** downloads a formatted investigation report (executive
+summary, flagged findings with reasons, chronological timeline,
+inventory by source). Views: **Overview** (totals, flagged count,
+per-source bars, flagged highlights), **Timeline** (chronological,
 grouped by date/hour, colour-coded by source, expandable detail), and
 **Artifact Explorer** (search, source filter, flagged-only toggle,
-pagination, full-record modal). If the backend is stopped, the page
+pagination, full-record modal, and **CSV/JSON export** buttons that
+respect the current filters). If the backend is stopped, the page
 shows a "Backend offline" state and reconnects automatically; an empty
 store shows a guided empty state.
 
@@ -102,12 +125,15 @@ with `NEXT_PUBLIC_API_URL` (see `frontend/.env.example`).
 
 ### Sample scenario
 
-The sample set tells one story across all four artifact types: user
+The sample set tells one story across all six artifact types: user
 `a.khan` on `WS-FINANCE-07` works a normal Friday and logs off — then
 late at night a failed-logon burst from an external IP is followed by a
-successful RDP logon, visits to file-sharing/paste sites, a suspicious
-executable run from Downloads, and a shortcut to a removable USB drive.
-Loading it produces **20 artifacts, 9 of them flagged**.
+successful RDP logon, a USB mass-storage device connection, visits to
+file-sharing/paste sites, a suspicious executable run from Downloads
+(corroborated by Prefetch, UserAssist and RecentDocs), a shortcut and
+Jump List entry pointing at a staged archive on the USB drive, and a
+Run-key persistence entry planted in AppData before logoff.
+Loading it produces **27 artifacts, 13 of them flagged**.
 
 ### Ingesting real evidence
 
@@ -132,8 +158,27 @@ The database defaults to `backend/data/artifacts.db`
 | `GET /api/artifacts` | List with filters: `type`, `search`, `flagged`, `limit`, `offset` |
 | `GET /api/artifacts/{id}` | Single artifact |
 | `GET /api/timeline` | Chronological list; optional `type`, `start`, `end` (ISO-8601) |
+| `GET /api/export?format=csv\|json` | Download artifacts (same `type`/`search`/`flagged` filters as `/api/artifacts`, chronological) |
+| `GET /api/report` | PDF investigation report: summary, flagged findings, timeline, inventory |
 | `POST /api/ingest` | Multipart file upload, auto-detected and parsed |
 | `POST /api/sample-data` | Generate + load the sample scenario |
+
+### JSON import formats
+
+For evidence exported by other tools (and for the sample scenario),
+three JSON shapes are auto-detected by entry keys:
+
+- **Event Log** — entries with `event_id`, `timestamp`, `target_user`,
+  `ip_address`, `logon_type`, `workstation`.
+- **Registry** — entries with `timestamp` and `category`
+  (`userassist` | `usb` | `run_key` | `recent_doc`) plus category
+  fields (`program_path`/`run_count`, `device_name`/`serial`,
+  `value_name`/`command`/`key_path`, `filename`).
+- **Jump List** — entries with `timestamp`, `target_path`, and optional
+  `app_id`, `app_name`, `pinned`, `hostname`, `entry_number`,
+  `drive_type`, `volume_label`.
+
+Flag rules apply to JSON imports exactly as they do to binary parsers.
 
 ## Project structure
 
@@ -149,13 +194,18 @@ endpoint-artifact-intelligence-dashboard/
 │   │   ├── db.py            # SQLite store (dedupe, stats, timeline)
 │   │   ├── ingest.py        # file/directory ingest service
 │   │   ├── flags.py         # cross-record flag rules (logon bursts)
+│   │   ├── export.py        # CSV / JSON export
+│   │   ├── report.py        # PDF investigation report (reportlab)
 │   │   ├── common.py        # FILETIME / Chrome-time conversion, path checks
 │   │   ├── sample.py        # sample scenario generator (+ file writers)
 │   │   └── parsers/
-│   │       ├── prefetch.py  # .pf parser (v17–v31, MAM detection)
+│   │       ├── prefetch.py  # .pf parser (v17–v31, MAM decompression)
+│   │       ├── xpress.py    # Xpress Huffman codec (pure Python)
 │   │       ├── lnk.py       # .lnk parser ([MS-SHLLINK])
 │   │       ├── evtx.py      # .evtx (python-evtx) + JSON logon import
-│   │       └── browser.py   # Chrome/Edge History parser
+│   │       ├── browser.py   # Chrome/Edge History parser
+│   │       ├── jumplist.py  # Jump Lists (olefile + DestList) + JSON import
+│   │       └── registry.py  # registry hives (python-registry) + JSON import
 │   ├── sample_data/         # generated sample evidence
 │   └── tests/               # pytest suite (parsers, flags, DB, API)
 └── frontend/                # Phase 2 — Next.js dashboard
@@ -182,8 +232,10 @@ cd backend
 python -m pytest tests/ -q
 ```
 
-31 tests cover each parser against generated fixtures with known ground
-truth, the flag rules, ingest de-duplication, and every API endpoint.
+52 tests cover each parser against generated fixtures with known ground
+truth (including a hand-built OLE compound file for Jump Lists,
+synthetic registry hives, and MAM/Xpress round-trips), the flag rules,
+ingest de-duplication, CSV/JSON/PDF export, and every API endpoint.
 
 ## Roadmap
 
@@ -192,14 +244,21 @@ truth, the flag rules, ingest de-duplication, and every API endpoint.
 - **Phase 2 — Dashboard (done):** Next.js front end — overview stats,
   unified timeline visualisation, artifact explorer with search/filters,
   flagged activity view, sample-data loader and evidence upload.
-- **Phase 3 — Depth:** more parsers (Jump Lists, Registry
-  UserAssist/USB history, Amcache/ShimCache), MAM/Xpress decompression
-  for Windows 10/11 Prefetch, CSV/PDF investigation report export.
+- **Phase 3 — Depth (done):** Jump List and Registry parsers
+  (UserAssist, USBSTOR, Run keys, RecentDocs), MAM/Xpress Huffman
+  decompression for Windows 10/11 Prefetch, CSV/JSON export and PDF
+  investigation report, dashboard colours/filters for the new types,
+  README screenshots.
+- **Phase 4 — Ideas:** Amcache/ShimCache and $MFT/USN journal parsers,
+  Firefox history, Sigma-style rule packs, multi-host case management.
 
-## Limitations (Phase 1)
+## Limitations
 
-- MAM-compressed Prefetch files are detected and reported, not yet
-  decompressed.
 - Event Log support focuses on logon events (4624/4625/4634/4672).
 - Browser support covers Chromium-based browsers (Chrome/Edge);
   Firefox (`places.sqlite`) is planned.
+- Jump List AppID-to-application mapping covers only verified entries
+  (currently Windows Explorer); unknown AppIDs are reported as hashes.
+- Registry timestamps for USB/Run/RecentDocs come from key last-write
+  times, which record the most recent change to the key, not
+  necessarily the first connection/creation.

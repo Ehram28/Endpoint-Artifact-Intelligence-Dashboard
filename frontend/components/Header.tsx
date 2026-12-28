@@ -15,6 +15,8 @@ interface HeaderProps {
   busy: boolean;
   onLoadSample: () => void;
   onUpload: (files: FileList) => void;
+  onDownloadReport: () => void;
+  reportBusy: boolean;
 }
 
 export default function Header({
@@ -22,6 +24,8 @@ export default function Header({
   busy,
   onLoadSample,
   onUpload,
+  onDownloadReport,
+  reportBusy,
 }: HeaderProps) {
   const fileInput = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
@@ -104,9 +108,18 @@ export default function Header({
                 ? "border-accent bg-accent/15 text-accent"
                 : "border-line bg-panel2 text-fg hover:border-accent/50"
             }`}
-            title="Upload .pf, .lnk, .evtx, Chrome/Edge History, or logon-event JSON"
+            title="Upload .pf, .lnk, .evtx, Chrome/Edge History, Jump Lists (*.automaticDestinations-ms), registry hives (NTUSER.DAT/SYSTEM), or JSON imports"
           >
             Upload evidence
+          </button>
+          <button
+            type="button"
+            onClick={onDownloadReport}
+            disabled={reportBusy || online === false}
+            className="rounded border border-line bg-panel2 px-3 py-1.5 text-sm font-medium text-fg transition-colors hover:border-accent/50 disabled:cursor-not-allowed disabled:opacity-40"
+            title="Download a PDF investigation report (summary, flagged findings, timeline)"
+          >
+            {reportBusy ? "Building PDF…" : "PDF report"}
           </button>
           <input
             ref={fileInput}

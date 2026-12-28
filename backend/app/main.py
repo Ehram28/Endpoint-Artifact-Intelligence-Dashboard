@@ -1,4 +1,4 @@
-"""FastAPI application — Phase 1 REST API for the dashboard.
+"""FastAPI application — REST API for the dashboard.
 
 Run from backend/:
     uvicorn app.main:app --reload --port 8000
@@ -8,13 +8,17 @@ from __future__ import annotations
 
 import os
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 
 from .db import ArtifactStore
+from .export import records_to_csv, records_to_json
 from .ingest import ingest_file
+from .report import build_pdf_report
 from .sample import load_sample_data
 
 DEFAULT_DB = Path(__file__).resolve().parent.parent / "data" / "artifacts.db"
@@ -24,9 +28,9 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     app = FastAPI(
         title="Endpoint Artifact Intelligence Dashboard",
         description="DFIR artifact collection, normalisation and timeline API",
-        version="0.1.0",
+        version="0.3.0",
     )
-    # Localhost frontend development (Phase 2 Next.js dashboard).
+    # Localhost frontend development (Next.js dashboard).
     app.add_middleware(
         CORSMiddleware,
         allow_origin_regex=r"http://(localhost|127\.0\.0\.1)(:\d+)?",
@@ -49,7 +53,10 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
 
     @app.get("/api/artifacts")
     def list_artifacts(
-        type: str | None = Query(default=None, description="prefetch|lnk|evtx|browser"),
+        type: str | None = Query(
+            default=None,
+            description="prefetch|lnk|evtx|browser|jumplist|registry",
+        ),
         search: str | None = Query(default=None),
         flagged: bool = Query(default=False),
         limit: int = Query(default=50, ge=1, le=500),
@@ -90,6 +97,59 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             "total": len(records),
             "items": [record.to_dict() for record in records],
         }
+
+    @app.get("/api/export")
+    def export_artifacts(
+        format: str = Query(default="csv", description="csv|json"),
+        type: str | None = Query(default=None),
+        search: str | None = Query(default=None),
+        flagged: bool = Query(default=False),
+    ) -> Response:
+        records = store.export_artifacts(
+            source_type=type, search=search, flagged_only=flagged
+        )
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        if format == "csv":
+            return Response(
+                content=records_to_csv(records),
+                media_type="text/csv",
+                headers={
+                    "Content-Disposition": (
+                        f'attachment; filename="artifacts-{stamp}.csv"'
+                    )
+                },
+            )
+        if format == "json":
+            return Response(
+                content=records_to_json(records),
+                media_type="application/json",
+                headers={
+                    "Content-Disposition": (
+                        f'attachment; filename="artifacts-{stamp}.json"'
+                    )
+                },
+            )
+        raise HTTPException(
+            status_code=422, detail="format must be 'csv' or 'json'"
+        )
+
+    @app.get("/api/report")
+    def pdf_report() -> Response:
+        records = store.export_artifacts()
+        try:
+            pdf = build_pdf_report(records)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=501, detail=str(exc)) from exc
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        return Response(
+            content=pdf,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": (
+                    f'attachment; filename="artifact-report-{stamp}.pdf"'
+                )
+            },
+        )
 
     @app.post("/api/ingest")
     async def ingest_upload(file: UploadFile = File(...)) -> dict:

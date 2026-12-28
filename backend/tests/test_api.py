@@ -15,38 +15,41 @@ def test_sample_data_then_stats(client):
     response = client.post("/api/sample-data")
     assert response.status_code == 200
     body = response.json()
-    assert body["inserted"] == 20
-    assert body["stats"]["total"] == 20
-    assert body["stats"]["flagged"] == 9
+    assert body["inserted"] == 27
+    assert body["stats"]["total"] == 27
+    assert body["stats"]["flagged"] == 13
 
     stats = client.get("/api/stats").json()
-    assert stats["by_type"] == {"browser": 5, "evtx": 9, "lnk": 3, "prefetch": 3}
+    assert stats["by_type"] == {
+        "browser": 5, "evtx": 9, "lnk": 3, "prefetch": 3,
+        "registry": 5, "jumplist": 2,
+    }
 
     # Loading again must not duplicate.
     again = client.post("/api/sample-data").json()
     assert again["inserted"] == 0
-    assert again["stats"]["total"] == 20
+    assert again["stats"]["total"] == 27
 
 
 def test_artifacts_filters_and_pagination(client):
     client.post("/api/sample-data")
 
     all_items = client.get("/api/artifacts").json()
-    assert all_items["total"] == 20
+    assert all_items["total"] == 27
 
     prefetch = client.get("/api/artifacts", params={"type": "prefetch"}).json()
     assert prefetch["total"] == 3
     assert all(i["source_type"] == "prefetch" for i in prefetch["items"])
 
     flagged = client.get("/api/artifacts", params={"flagged": True}).json()
-    assert flagged["total"] == 9
+    assert flagged["total"] == 13
     assert all(i["flagged"] and i["flag_reasons"] for i in flagged["items"])
 
     search = client.get("/api/artifacts", params={"search": "INVOICE_VIEWER"}).json()
-    assert search["total"] == 2
+    assert search["total"] == 4  # prefetch + lnk + userassist + recentdocs
 
     page = client.get("/api/artifacts", params={"limit": 5, "offset": 15}).json()
-    assert len(page["items"]) == 5 and page["total"] == 20
+    assert len(page["items"]) == 5 and page["total"] == 27
 
 
 def test_get_single_artifact_and_404(client):
@@ -64,7 +67,7 @@ def test_get_single_artifact_and_404(client):
 def test_timeline_endpoint(client):
     client.post("/api/sample-data")
     timeline = client.get("/api/timeline").json()
-    assert timeline["total"] == 20
+    assert timeline["total"] == 27
     stamps = [i["timestamp"] for i in timeline["items"]]
     assert stamps == sorted(stamps)
 
@@ -74,7 +77,7 @@ def test_timeline_endpoint(client):
     evening = client.get(
         "/api/timeline", params={"start": "2026-12-18T23:00:00+00:00"}
     ).json()
-    assert evening["total"] == 12
+    assert evening["total"] == 17
 
 
 def test_ingest_upload(client, sample_dir):

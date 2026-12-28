@@ -5,7 +5,12 @@ normal Friday, logs off, then late at night there is a failed-logon burst
 from an external IP, a successful RDP logon, visits to file-sharing/paste
 sites, a suspicious executable run from Downloads, and a shortcut to a
 removable USB drive — the classic shape of an after-hours intrusion with
-possible data staging.
+possible data staging. Phase 3 adds registry + Jump List corroboration:
+a USB mass-storage device connected minutes before the staging, a
+UserAssist record of the suspicious execution, a RecentDocs entry, a
+Run-key persistence entry pointing into AppData, and Jump List entries
+for the budget report (daytime) and the staged archive (late night).
+Totals: 27 artifacts, 13 flagged.
 
 The writers below produce *valid* uncompressed Prefetch files, Shell
 Links and a Chrome History database that the real parsers read, so the
@@ -216,7 +221,19 @@ def generate_sample_data(base_dir: Path = SAMPLE_DIR, force: bool = False) -> Pa
     unless *force* is set.
     """
     marker = base_dir / "logon_events.json"
+    registry_marker = base_dir / "registry_events.json"
+    jumplist_marker = base_dir / "jumplist_events.json"
     if marker.exists() and not force:
+        # Phase 1/2 sample already generated: keep those files byte-for-
+        # byte (dedupe hashes stay stable) and only add the Phase 3 set.
+        if not registry_marker.exists():
+            registry_marker.write_text(
+                json.dumps(_registry_events(), indent=2), encoding="utf-8"
+            )
+        if not jumplist_marker.exists():
+            jumplist_marker.write_text(
+                json.dumps(_jumplist_events(), indent=2), encoding="utf-8"
+            )
         return base_dir
     base_dir.mkdir(parents=True, exist_ok=True)
 
@@ -315,7 +332,82 @@ def generate_sample_data(base_dir: Path = SAMPLE_DIR, force: bool = False) -> Pa
         event(4634, 23, 52, 10, EXTERNAL_IP),     # logoff
     ]
     marker.write_text(json.dumps(events, indent=2), encoding="utf-8")
+    registry_marker.write_text(
+        json.dumps(_registry_events(), indent=2), encoding="utf-8"
+    )
+    jumplist_marker.write_text(
+        json.dumps(_jumplist_events(), indent=2), encoding="utf-8"
+    )
     return base_dir
+
+
+def _registry_events() -> list[dict]:
+    """Registry corroboration for the storyline (JSON import shape)."""
+    return [
+        {
+            "timestamp": _dt(9, 40).isoformat(),
+            "category": "userassist",
+            "program_path": r"C:\Program Files\Microsoft Office\root\Office16\OUTLOOK.EXE",
+            "run_count": 142,
+        },
+        {
+            # USB device appears two minutes after the RDP success,
+            # before the archive shortcut is created at 23:35.
+            "timestamp": _dt(23, 22).isoformat(),
+            "category": "usb",
+            "device_name": "SanDisk Ultra USB 3.0",
+            "device_class": "Disk&Ven_SanDisk&Prod_Ultra&Rev_1.00",
+            "serial": "4C530001230919115237",
+        },
+        {
+            # Corroborates the Prefetch execution record at 23:31.
+            "timestamp": _dt(23, 31).isoformat(),
+            "category": "userassist",
+            "program_path": rf"C:\Users\{USER}\Downloads\INVOICE_VIEWER.EXE",
+            "run_count": 1,
+        },
+        {
+            "timestamp": _dt(23, 37).isoformat(),
+            "category": "recent_doc",
+            "filename": "INVOICE_VIEWER.EXE",
+            "mru_position": 0,
+        },
+        {
+            # Persistence planted before logoff: autostart from AppData.
+            "timestamp": _dt(23, 41).isoformat(),
+            "category": "run_key",
+            "key_path": r"Software\Microsoft\Windows\CurrentVersion\Run",
+            "value_name": "InvoiceUpdate",
+            "command": rf"C:\Users\{USER}\AppData\Roaming\InvoiceUpdate\updater.exe",
+        },
+    ]
+
+
+def _jumplist_events() -> list[dict]:
+    """Jump List entries for the storyline (JSON import shape)."""
+    return [
+        {
+            "timestamp": _dt(13, 30).isoformat(),
+            "target_path": rf"C:\Users\{USER}\Documents\Q4_Budget_Report.xlsx",
+            "app_id": "1b4dd67f29cb1962",
+            "app_name": "Windows Explorer",
+            "pinned": False,
+            "hostname": HOST,
+            "entry_number": 1,
+        },
+        {
+            # Same staged archive as the removable-media shortcut.
+            "timestamp": _dt(23, 35).isoformat(),
+            "target_path": r"E:\backup\client_data_2026.zip",
+            "app_id": "1b4dd67f29cb1962",
+            "app_name": "Windows Explorer",
+            "pinned": False,
+            "hostname": HOST,
+            "entry_number": 2,
+            "drive_type": "Removable",
+            "volume_label": "USB BACKUP",
+        },
+    ]
 
 
 def load_sample_data(store: ArtifactStore, base_dir: Path = SAMPLE_DIR) -> dict:

@@ -146,11 +146,28 @@ def _parse_string_data(data: bytes, start: int, flags: int) -> dict:
 def parse_lnk(path: str | Path) -> ArtifactRecord:
     """Parse one .lnk file into a normalised artifact record."""
     path = Path(path)
-    data = path.read_bytes()
+    return parse_lnk_bytes(
+        path.read_bytes(),
+        name=path.name,
+        source_file=str(path),
+        fallback_timestamp=datetime.fromtimestamp(
+            path.stat().st_mtime, tz=timezone.utc
+        ),
+    )
+
+
+def parse_lnk_bytes(
+    data: bytes,
+    name: str,
+    source_file: str,
+    source_type: str = "lnk",
+    fallback_timestamp: datetime | None = None,
+) -> ArtifactRecord:
+    """Parse Shell Link bytes (also used for Jump List LNK streams)."""
     if len(data) < _HEADER_SIZE:
-        raise LnkError(f"{path.name}: file too small to be a Shell Link")
+        raise LnkError(f"{name}: file too small to be a Shell Link")
     if _u32(data, 0x00) != _HEADER_SIZE or data[0x04:0x14] != _CLSID:
-        raise LnkError(f"{path.name}: invalid Shell Link header")
+        raise LnkError(f"{name}: invalid Shell Link header")
 
     flags = _u32(data, 0x14)
     creation = filetime_to_datetime(struct.unpack_from("<Q", data, 0x1C)[0])
@@ -161,13 +178,13 @@ def parse_lnk(path: str | Path) -> ArtifactRecord:
     pos = _HEADER_SIZE
     if flags & _HAS_ID_LIST:
         if pos + 2 > len(data):
-            raise LnkError(f"{path.name}: truncated IDList")
+            raise LnkError(f"{name}: truncated IDList")
         pos += 2 + _u16(data, pos)
 
     link_info: dict = {}
     if flags & _HAS_LINK_INFO:
         if pos + 4 > len(data):
-            raise LnkError(f"{path.name}: truncated LinkInfo")
+            raise LnkError(f"{name}: truncated LinkInfo")
         link_info_size = _u32(data, pos)
         link_info = _parse_link_info(data, pos)
         pos += link_info_size
@@ -181,7 +198,8 @@ def parse_lnk(path: str | Path) -> ArtifactRecord:
         access
         or write
         or creation
-        or datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
+        or fallback_timestamp
+        or datetime.now(timezone.utc)
     )
 
     details = {
@@ -197,11 +215,11 @@ def parse_lnk(path: str | Path) -> ArtifactRecord:
     }
 
     record = ArtifactRecord(
-        source_type="lnk",
+        source_type=source_type,
         timestamp=primary_ts,
-        title=f"Shortcut → {target_path or path.name}",
+        title=f"Shortcut → {target_path or name}",
         details=details,
-        source_file=str(path),
+        source_file=source_file,
     )
 
     reason = suspicious_path_reason(target_path)

@@ -8,7 +8,19 @@ from pathlib import Path
 from .db import ArtifactStore
 from .parsers import detect_and_parse
 
-_KNOWN_SUFFIXES = {".pf", ".lnk", ".evtx", ".json", ".sqlite", ".db"}
+_KNOWN_SUFFIXES = {
+    ".pf",
+    ".lnk",
+    ".evtx",
+    ".json",
+    ".sqlite",
+    ".db",
+    ".automaticdestinations-ms",
+    ".customdestinations-ms",
+    ".dat",
+    ".hive",
+}
+_HIVE_NAMES = {"ntuser.dat", "system", "software", "sam", "security", "usrclass.dat"}
 
 
 def _file_hash(path: Path) -> str:
@@ -45,7 +57,11 @@ def ingest_path(store: ArtifactStore, path: str | Path) -> dict:
     totals = {"files": 0, "parsed": 0, "inserted": 0, "skipped_duplicates": 0}
     errors: list[str] = []
     for candidate in sorted(p for p in path.rglob("*") if p.is_file()):
-        if candidate.suffix.lower() not in _KNOWN_SUFFIXES and candidate.name != "History":
+        if (
+            candidate.suffix.lower() not in _KNOWN_SUFFIXES
+            and candidate.name != "History"
+            and candidate.name.lower() not in _HIVE_NAMES
+        ):
             continue
         try:
             result = ingest_file(store, candidate)

@@ -2,12 +2,13 @@
 
 /**
  * Endpoint Artifact Intelligence Dashboard — single-page investigator UI.
- * Views: Overview / Timeline / Explorer, all backed by the Phase 1 API.
+ * Views: Overview / Timeline / Explorer, backed by the FastAPI backend.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   API_BASE,
+  downloadReport,
   fetchHealth,
   fetchStats,
   ingestFile,
@@ -35,6 +36,7 @@ export default function Home() {
   const [tab, setTab] = useState<Tab>("overview");
   const [refreshKey, setRefreshKey] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [reportBusy, setReportBusy] = useState(false);
   const [notice, setNotice] = useState<ActionResult | null>(null);
   const [selected, setSelected] = useState<Artifact | null>(null);
   const [explorerFlaggedOnly, setExplorerFlaggedOnly] = useState(false);
@@ -140,6 +142,21 @@ export default function Home() {
     [showNotice],
   );
 
+  const handleDownloadReport = useCallback(async () => {
+    setReportBusy(true);
+    try {
+      await downloadReport();
+      showNotice({ kind: "success", text: "PDF investigation report downloaded." });
+    } catch (e) {
+      showNotice({
+        kind: "error",
+        text: `Could not build PDF report: ${e instanceof Error ? e.message : "unknown error"}`,
+      });
+    } finally {
+      setReportBusy(false);
+    }
+  }, [showNotice]);
+
   const isEmpty = online === true && stats !== null && stats.total === 0;
 
   return (
@@ -149,6 +166,8 @@ export default function Home() {
         busy={busy}
         onLoadSample={handleLoadSample}
         onUpload={handleUpload}
+        onDownloadReport={handleDownloadReport}
+        reportBusy={reportBusy}
       />
 
       {notice && (
@@ -225,6 +244,7 @@ export default function Home() {
                 flaggedOnly={explorerFlaggedOnly}
                 onFlaggedOnlyChange={setExplorerFlaggedOnly}
                 onSelect={setSelected}
+                onNotice={showNotice}
               />
             )}
           </>
@@ -312,8 +332,9 @@ function EmptyState({
       <p className="mt-1.5 text-sm text-muted">
         The evidence store is empty. Load the built-in sample investigation —
         a coherent after-hours intrusion storyline across Prefetch, LNK,
-        Event Log and browser artifacts — or upload your own evidence files
-        (.pf, .lnk, .evtx, Chrome/Edge History, logon-event JSON).
+        Event Log, browser, Jump List and registry artifacts — or upload
+        your own evidence files (.pf, .lnk, .evtx, Chrome/Edge History,
+        *.automaticDestinations-ms, NTUSER.DAT / SYSTEM hives, JSON imports).
       </p>
       <div className="mt-5 flex flex-wrap justify-center gap-2.5">
         <button

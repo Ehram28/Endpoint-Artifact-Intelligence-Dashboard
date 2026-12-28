@@ -64,13 +64,13 @@ def test_prefetch_other_versions(tmp_path, version):
     assert not record.flagged
 
 
-def test_prefetch_mam_compressed_reported_not_crashed(tmp_path):
+def test_prefetch_mam_corrupt_reported_not_crashed(tmp_path):
     path = tmp_path / "CHROME.EXE-ABCDEF12.pf"
     path.write_bytes(b"MAM\x04" + struct.pack("<I", 54321) + b"\x00" * 200)
     record = parse_prefetch(path)
     assert record.details["compressed"] is True
     assert record.details["uncompressed_size"] == 54321
-    assert "unsupported" in record.title
+    assert "decompression failed" in record.title
 
 
 def test_prefetch_rejects_non_prefetch(tmp_path):

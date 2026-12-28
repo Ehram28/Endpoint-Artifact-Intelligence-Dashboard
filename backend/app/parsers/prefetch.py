@@ -1,8 +1,8 @@
 """Windows Prefetch (.pf) parser — pure Python, no Windows APIs.
 
-Supports the uncompressed format (versions 17/23/26/30/31). Windows 10/11
-usually MAM-compresses Prefetch files; those are detected and reported
-clearly instead of crashing (decompression is a Phase 3 item).
+Supports the uncompressed format (versions 17/23/26/30/31) and the
+MAM-compressed container used by Windows 10/11, decompressed with the
+pure-Python Xpress Huffman codec in :mod:`.xpress`.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ from pathlib import Path
 
 from ..common import filetime_to_datetime, isoformat_utc, suspicious_path_reason
 from ..models import ArtifactRecord
+from .xpress import XpressError, decompress_xpress_huffman
 
 MAM_SIGNATURE = b"MAM\x04"
 SCCA_SIGNATURE = b"SCCA"
@@ -66,21 +67,41 @@ def parse_prefetch(path: str | Path) -> ArtifactRecord:
         raise PrefetchError(f"{path.name}: file too small to be Prefetch")
 
     if data[:4] == MAM_SIGNATURE:
-        uncompressed_size = _read_u32(data, 4) if len(data) >= 8 else None
-        record = ArtifactRecord(
+        return _parse_mam_prefetch(path, data)
+    return _parse_prefetch_bytes(data, path)
+
+
+def _parse_mam_prefetch(path: Path, data: bytes) -> ArtifactRecord:
+    """Decompress a MAM container, then parse the SCCA payload."""
+    uncompressed_size = _read_u32(data, 4) if len(data) >= 8 else None
+    try:
+        if uncompressed_size is None or uncompressed_size == 0:
+            raise XpressError("missing uncompressed size in MAM header")
+        payload = decompress_xpress_huffman(data[8:], uncompressed_size)
+    except XpressError as exc:
+        # Keep the artifact visible even if the stream is corrupt,
+        # rather than dropping the evidence file entirely.
+        return ArtifactRecord(
             source_type="prefetch",
             timestamp=datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc),
-            title=f"{path.name}: MAM-compressed Prefetch (unsupported in Phase 1)",
+            title=f"{path.name}: MAM-compressed Prefetch (decompression failed)",
             details={
                 "compressed": True,
                 "compression": "MAM (Xpress Huffman)",
                 "uncompressed_size": uncompressed_size,
-                "note": "Windows 10/11 compressed Prefetch; decompression planned for Phase 3",
+                "note": f"Windows 10/11 compressed Prefetch; decompression failed: {exc}",
             },
             source_file=str(path),
         )
-        return record
+    record = _parse_prefetch_bytes(payload, path)
+    record.details["compressed"] = True
+    record.details["compression"] = "MAM (Xpress Huffman)"
+    record.details["uncompressed_size"] = uncompressed_size
+    return record
 
+
+def _parse_prefetch_bytes(data: bytes, path: Path) -> ArtifactRecord:
+    """Parse an uncompressed SCCA Prefetch payload."""
     version = _read_u32(data, 0x00)
     if data[0x04:0x08] != SCCA_SIGNATURE:
         raise PrefetchError(f"{path.name}: missing SCCA signature — not a Prefetch file")
