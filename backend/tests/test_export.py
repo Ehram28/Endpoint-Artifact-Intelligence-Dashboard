@@ -20,17 +20,19 @@ def test_export_csv_all_and_filtered(client):
     assert response.headers["content-type"].startswith("text/csv")
     assert "attachment" in response.headers["content-disposition"]
     rows = list(csv.DictReader(io.StringIO(response.text)))
-    assert len(rows) == 27
+    assert len(rows) == 40
     assert rows[0]["timestamp_utc"] <= rows[-1]["timestamp_utc"]  # chronological
     assert {r["source_type"] for r in rows} == {
         "prefetch", "lnk", "evtx", "browser", "jumplist", "registry",
+        "recyclebin", "shimcache", "amcache", "shellbags", "mft",
+        "win_timeline",
     }
 
     flagged = client.get(
         "/api/export", params={"format": "csv", "flagged": True}
     )
     flagged_rows = list(csv.DictReader(io.StringIO(flagged.text)))
-    assert len(flagged_rows) == 13
+    assert len(flagged_rows) == 20
     assert all(r["flagged"] == "yes" and r["flag_reasons"] for r in flagged_rows)
 
     registry_only = client.get(
@@ -43,7 +45,7 @@ def test_export_csv_all_and_filtered(client):
     search = client.get(
         "/api/export", params={"format": "csv", "search": "INVOICE_VIEWER"}
     )
-    assert len(list(csv.DictReader(io.StringIO(search.text)))) == 4
+    assert len(list(csv.DictReader(io.StringIO(search.text)))) == 7
 
 
 def test_export_json(client):
@@ -51,8 +53,8 @@ def test_export_json(client):
     response = client.get("/api/export", params={"format": "json"})
     assert response.status_code == 200
     payload = json.loads(response.text)
-    assert payload["total"] == 27
-    assert len(payload["items"]) == 27
+    assert payload["total"] == 40
+    assert len(payload["items"]) == 40
     assert payload["items"][0]["source_type"] == "evtx"  # morning logon first
 
 

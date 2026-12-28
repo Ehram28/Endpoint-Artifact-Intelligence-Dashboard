@@ -9,7 +9,10 @@ from datetime import datetime
 
 from .common import isoformat_utc
 
-SOURCE_TYPES = ("prefetch", "lnk", "evtx", "browser", "jumplist", "registry")
+SOURCE_TYPES = (
+    "prefetch", "lnk", "evtx", "browser", "jumplist", "registry",
+    "recyclebin", "shimcache", "amcache", "shellbags", "mft", "win_timeline",
+)
 
 
 @dataclass

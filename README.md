@@ -9,7 +9,9 @@ Built by **Rizwan Ahmed** (BS Software Engineering, Mirpur University of
 Science and Technology) as part of a DFIR portfolio. Phase 1 is the
 Python core engine, Phase 2 the Next.js dashboard in `frontend/`, and
 Phase 3 adds Jump List + Registry parsers, MAM/Xpress Prefetch
-decompression, and CSV/JSON/PDF report export.
+decompression, and CSV/JSON/PDF report export. Phase 4 adds Recycle
+Bin, ShimCache, Amcache, ShellBags, $MFT and Windows Timeline
+parsers — twelve artifact sources in one timeline.
 
 ## Screenshots
 
@@ -29,6 +31,16 @@ decompression, and CSV/JSON/PDF report export.
 | **Browser history** (Chrome/Edge `History`) | URL, page title, visit count, last visit time. The locked database is copied before reading, so live profiles are safe. |
 | **Jump Lists** (`*.automaticDestinations-ms`, `*.customDestinations-ms`) | Per-application recent items: embedded LNK streams parsed for target path/drive/volume, enriched with DestList metadata (hostname, entry number, last modification, pin status). DestList entries whose LNK stream is gone are still reported. |
 | **Registry hives** (`NTUSER.DAT`, `SYSTEM`, `SOFTWARE`) | UserAssist (ROT13-decoded program paths, run count, last execution), USBSTOR mass-storage history (device name + serial), Run/RunOnce autostart entries, RecentDocs (MRU order). |
+| **Recycle Bin** (`$I` files) | Original path, original size, deletion time, format version (1 = Vista–8.1, 2 = Windows 10+), paired `$R` content filename. |
+| **ShimCache / AppCompatCache** (from `SYSTEM` hive or raw blob) | Executable path (NT device paths normalised), last-modified time, execution flag, cache position. Windows 8/8.1/10 `00ts`/`10ts` entry formats. |
+| **Amcache** (`Amcache.hve`) | Binary full path, SHA1, size, publisher, product, version, link date (Windows 10+ `InventoryApplicationFile`; legacy Windows 8/8.1 `Root\File` entries with raw values preserved). |
+| **ShellBags** (`NTUSER.DAT` / `USRCLASS.DAT` BagMRU) | Folders browsed in Explorer, reconstructed from shell items (root GUIDs, drives, file entries), with key last-write times. Unknown shell-item types degrade to partial paths. |
+| **$MFT** (NTFS Master File Table) | Per-file $STANDARD_INFORMATION + $FILE_NAME timestamps, parent-reference path reconstruction, size, in-use/deleted state. USA fixup validated per record (failures skipped + counted). Capped at 5,000 emitted records. |
+| **Windows Timeline** (`ActivitiesCache.db`) | App/file activity: app name, activity type, display text, `contentUri` file path, start/end times. Read-only open; WAL sidecars are copied first so evidence is never modified. |
+
+One hive file can feed several parsers at once: a `SYSTEM` hive yields
+registry + ShimCache records, `NTUSER.DAT` yields registry + ShellBags,
+and `Amcache.hve` yields Amcache records.
 
 Every artifact becomes one normalised record — `source_type`, primary
 `timestamp` (UTC), human-readable `title`, structured `details`,
@@ -49,6 +61,18 @@ duplicate-safe ingest (re-ingesting the same file never duplicates rows).
 - **USB mass-storage** device connections (correlate with file access)
 - Executables/scripts in **RecentDocs**, and Jump List targets in
   suspicious locations or on removable media
+- **Deleted executables/scripts** in the Recycle Bin, and **archives
+  deleted from Documents/Desktop** (possible staging cleanup)
+- **ShimCache execution flag** set for a binary in Temp/AppData/Downloads
+- **Amcache binaries with no recorded publisher** (unsigned/unknown
+  origin), and Amcache/ShimCache entries in suspicious locations
+- **ShellBags folders browsed on non-system drives** (possible
+  removable-media activity) or in Temp/AppData
+- **$MFT timestomping**: $SI creation well before $FN creation, or $SI
+  creation with zero sub-second precision while $FN has precision;
+  deleted executables still present in the $MFT
+- **Windows Timeline file-opens** of archives/executables from
+  Temp/AppData/Downloads
 
 ## Architecture
 
@@ -61,6 +85,8 @@ duplicate-safe ingest (re-ingesting the same file never duplicates rows).
   History ┤                    │  + SQLite store      │   /api/...   │  dashboard │
   JumpList┤                    │  + CSV/JSON/PDF      │              │            │
   hives  ─┤                    │    report export     │              └────────────┘
+  $I/$MFT ┤
+  Timeline┘
   *.json ─┘                    └──────────────────────┘
         CLI: python -m app.cli ingest / sample / stats
 ```
@@ -108,7 +134,8 @@ npm run build && npm start
 Open <http://localhost:3000>. The header shows live backend status;
 **Load sample data** fills the store with the sample scenario,
 **Upload evidence** ingests `.pf` / `.lnk` / `.evtx` / `History` /
-Jump List / registry hive / JSON files (click or drag-and-drop), and
+Jump List / registry hive / `$I` / `$MFT` / `ActivitiesCache.db` /
+JSON files (click or drag-and-drop), and
 **PDF report** downloads a formatted investigation report (executive
 summary, flagged findings with reasons, chronological timeline,
 inventory by source). Views: **Overview** (totals, flagged count,
@@ -125,15 +152,19 @@ with `NEXT_PUBLIC_API_URL` (see `frontend/.env.example`).
 
 ### Sample scenario
 
-The sample set tells one story across all six artifact types: user
+The sample set tells one story across all twelve artifact types: user
 `a.khan` on `WS-FINANCE-07` works a normal Friday and logs off — then
 late at night a failed-logon burst from an external IP is followed by a
 successful RDP logon, a USB mass-storage device connection, visits to
-file-sharing/paste sites, a suspicious executable run from Downloads
-(corroborated by Prefetch, UserAssist and RecentDocs), a shortcut and
-Jump List entry pointing at a staged archive on the USB drive, and a
-Run-key persistence entry planted in AppData before logoff.
-Loading it produces **27 artifacts, 13 of them flagged**.
+file-sharing/paste sites, a suspicious executable dropped in Temp
+($MFT) and run from Downloads (corroborated by Prefetch, UserAssist,
+RecentDocs, ShimCache and Amcache with its SHA1), the USB backup folder
+browsed in Explorer (ShellBags), a staged archive created, opened
+(Windows Timeline) and copied to the USB drive (shortcut + Jump List),
+a Run-key persistence entry planted in AppData whose binary carries a
+backdated $MFT creation time (timestomping), and the archive's local
+copy deleted to the Recycle Bin before logoff.
+Loading it produces **40 artifacts, 20 of them flagged**.
 
 ### Ingesting real evidence
 
@@ -166,7 +197,7 @@ The database defaults to `backend/data/artifacts.db`
 ### JSON import formats
 
 For evidence exported by other tools (and for the sample scenario),
-three JSON shapes are auto-detected by entry keys:
+nine JSON shapes are auto-detected by entry keys:
 
 - **Event Log** — entries with `event_id`, `timestamp`, `target_user`,
   `ip_address`, `logon_type`, `workstation`.
@@ -177,6 +208,19 @@ three JSON shapes are auto-detected by entry keys:
 - **Jump List** — entries with `timestamp`, `target_path`, and optional
   `app_id`, `app_name`, `pinned`, `hostname`, `entry_number`,
   `drive_type`, `volume_label`.
+- **Recycle Bin** — entries with `timestamp` (deletion time),
+  `original_path`, optional `file_size`, `format_version`.
+- **ShimCache** — entries with `timestamp` (last-modified),
+  `executable_path`, optional `executed`, `cache_position`.
+- **Amcache** — entries with `timestamp`, `full_path`, `sha1`, optional
+  `file_size`, `publisher`, `product_name`, `version`, `link_date`.
+- **ShellBags** — entries with `timestamp`, `folder_path`, optional
+  `partial_path`.
+- **$MFT** — entries with `timestamp` ($FN creation), `file_name`,
+  `record_number`, optional `full_path`, `parent_reference`,
+  `file_size`, `in_use`, `is_directory`, `si_creation`, `fn_creation`.
+- **Windows Timeline** — entries with `timestamp`, `activity_type`,
+  optional `app_name`, `display_text`, `content_uri`, `end_time`.
 
 Flag rules apply to JSON imports exactly as they do to binary parsers.
 
@@ -205,7 +249,13 @@ endpoint-artifact-intelligence-dashboard/
 │   │       ├── evtx.py      # .evtx (python-evtx) + JSON logon import
 │   │       ├── browser.py   # Chrome/Edge History parser
 │   │       ├── jumplist.py  # Jump Lists (olefile + DestList) + JSON import
-│   │       └── registry.py  # registry hives (python-registry) + JSON import
+│   │       ├── registry.py  # registry hives (python-registry) + JSON import
+│   │       ├── recyclebin.py # Recycle Bin $I metadata + JSON import
+│   │       ├── shimcache.py # AppCompatCache blob/hive + JSON import
+│   │       ├── amcache.py   # Amcache.hve + JSON import
+│   │       ├── shellbags.py # BagMRU shell items + JSON import
+│   │       ├── mft.py       # NTFS $MFT records + JSON import
+│   │       └── win_timeline.py # ActivitiesCache.db + JSON import
 │   ├── sample_data/         # generated sample evidence
 │   └── tests/               # pytest suite (parsers, flags, DB, API)
 └── frontend/                # Phase 2 — Next.js dashboard
@@ -232,10 +282,12 @@ cd backend
 python -m pytest tests/ -q
 ```
 
-52 tests cover each parser against generated fixtures with known ground
+72 tests cover each parser against generated fixtures with known ground
 truth (including a hand-built OLE compound file for Jump Lists,
-synthetic registry hives, and MAM/Xpress round-trips), the flag rules,
-ingest de-duplication, CSV/JSON/PDF export, and every API endpoint.
+synthetic registry hives, MAM/Xpress round-trips, byte-built $I /
+ShimCache / $MFT fixtures with USA fixup, shell-item BagMRU trees, and
+an ActivitiesCache.db with a live WAL), the flag rules, ingest
+de-duplication, CSV/JSON/PDF export, and every API endpoint.
 
 ## Roadmap
 
@@ -249,8 +301,14 @@ ingest de-duplication, CSV/JSON/PDF export, and every API endpoint.
   decompression for Windows 10/11 Prefetch, CSV/JSON export and PDF
   investigation report, dashboard colours/filters for the new types,
   README screenshots.
-- **Phase 4 — Ideas:** Amcache/ShimCache and $MFT/USN journal parsers,
-  Firefox history, Sigma-style rule packs, multi-host case management.
+- **Phase 4 — More parsers (done):** Recycle Bin $I, ShimCache
+  (AppCompatCache from SYSTEM hive or raw blob), Amcache, ShellBags,
+  $MFT (with timestomping detection), and Windows Timeline
+  (ActivitiesCache.db) parsers; combined hive dispatch; dashboard
+  colours/filters for all twelve source types; extended sample
+  scenario (40 artifacts, 20 flagged).
+- **Phase 5 — Ideas:** USN journal, Firefox history, Sigma-style rule
+  packs, IOC matching, multi-host case management, live demo hosting.
 
 ## Limitations
 
@@ -262,3 +320,25 @@ ingest de-duplication, CSV/JSON/PDF export, and every API endpoint.
 - Registry timestamps for USB/Run/RecentDocs come from key last-write
   times, which record the most recent change to the key, not
   necessarily the first connection/creation.
+- ShimCache support covers the Windows 8/8.1/10 `00ts`/`10ts` entry
+  formats; Windows 7 and earlier AppCompatCache layouts are not parsed.
+  The execution flag is read from the entry data section (bit `0x2`),
+  per public format research.
+- Amcache legacy (Windows 8/8.1) entries extract the documented
+  full-path value; other numeric values are preserved raw in the
+  record details instead of being mapped speculatively.
+- ShellBags decodes root-GUID, drive and file-entry shell items;
+  other item types (network, known-folder, property-store items)
+  produce partial paths, flagged as such in the record details.
+  Long names inside file-entry extension blocks are recovered with a
+  documented heuristic scan.
+- $MFT parsing assumes 1024-byte records (4096 auto-detected), caps
+  output at 5,000 records, and reconstructs volume-relative paths
+  (the drive letter is not stored in the $MFT). The primary timestamp
+  is $FILE_NAME creation, which timestomping tools cannot rewrite.
+- Windows Timeline activity-type names cover the commonly documented
+  values; unknown types are reported numerically.
+- Phase 3/4 binary parsers are verified against spec-built fixtures
+  (hand-built blobs, synthetic hives read back through
+  python-registry), not yet against evidence files from a real
+  Windows installation.

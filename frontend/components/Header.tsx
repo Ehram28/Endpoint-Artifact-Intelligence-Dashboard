@@ -108,7 +108,7 @@ export default function Header({
                 ? "border-accent bg-accent/15 text-accent"
                 : "border-line bg-panel2 text-fg hover:border-accent/50"
             }`}
-            title="Upload .pf, .lnk, .evtx, Chrome/Edge History, Jump Lists (*.automaticDestinations-ms), registry hives (NTUSER.DAT/SYSTEM), or JSON imports"
+            title="Upload .pf, .lnk, .evtx, Chrome/Edge History, Jump Lists (*.automaticDestinations-ms), registry hives (NTUSER.DAT/SYSTEM/Amcache.hve), Recycle Bin $I files, $MFT, ActivitiesCache.db, or JSON imports"
           >
             Upload evidence
           </button>

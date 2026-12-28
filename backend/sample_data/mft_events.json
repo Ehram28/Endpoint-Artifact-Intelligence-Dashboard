@@ -1,0 +1,38 @@
+[
+  {
+    "timestamp": "2026-12-18T23:29:00+00:00",
+    "file_name": "INVOICE_VIEWER.EXE",
+    "full_path": "\\Users\\a.khan\\AppData\\Local\\Temp\\INVOICE_VIEWER.EXE",
+    "record_number": 48213,
+    "parent_reference": 39110,
+    "file_size": 1204224,
+    "in_use": true,
+    "is_directory": false,
+    "si_creation": "2026-12-18T23:29:00+00:00",
+    "fn_creation": "2026-12-18T23:29:00+00:00"
+  },
+  {
+    "timestamp": "2026-12-18T23:34:00+00:00",
+    "file_name": "client_data_2026.zip",
+    "full_path": "\\Users\\a.khan\\Documents\\client_data_2026.zip",
+    "record_number": 48220,
+    "parent_reference": 12044,
+    "file_size": 84221952,
+    "in_use": true,
+    "is_directory": false,
+    "si_creation": "2026-12-18T23:34:00+00:00",
+    "fn_creation": "2026-12-18T23:34:00+00:00"
+  },
+  {
+    "timestamp": "2026-12-18T23:41:00+00:00",
+    "file_name": "updater.exe",
+    "full_path": "\\Users\\a.khan\\AppData\\Roaming\\InvoiceUpdate\\updater.exe",
+    "record_number": 48231,
+    "parent_reference": 48230,
+    "file_size": 412672,
+    "in_use": true,
+    "is_directory": false,
+    "si_creation": "2026-01-15T10:00:00+00:00",
+    "fn_creation": "2026-12-18T23:41:00+00:00"
+  }
+]

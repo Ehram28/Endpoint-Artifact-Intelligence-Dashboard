@@ -110,7 +110,7 @@ export default function Overview({
           <h2 className="text-sm font-semibold tracking-wide text-fg uppercase">
             Artifacts by source
           </h2>
-          <div className="mt-4 space-y-4">
+          <div className="mt-4 space-y-2.5">
             {SOURCE_TYPES.map((type) => {
               const count = stats.by_type[type] ?? 0;
               const flagged = flaggedByType.get(type) ?? 0;
@@ -143,8 +143,9 @@ export default function Overview({
           </div>
           <p className="mt-4 border-t border-line/60 pt-3 text-xs text-muted">
             Flag rules: execution or shortcuts under Temp / Downloads /
-            AppData, removable-media targets, failed-logon bursts, and
-            file-sharing or paste-site visits. Every flag carries its reason.
+            AppData, removable-media targets, failed-logon bursts,
+            file-sharing visits, deleted executables/archives, unsigned
+            binaries, and $MFT timestomping. Every flag carries its reason.
           </p>
         </section>
 

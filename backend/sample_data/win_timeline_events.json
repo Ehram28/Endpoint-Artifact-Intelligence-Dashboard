@@ -1,0 +1,16 @@
+[
+  {
+    "timestamp": "2026-12-18T13:30:00+00:00",
+    "app_name": "EXCEL.EXE",
+    "activity_type": 16,
+    "display_text": "Q4_Budget_Report.xlsx",
+    "content_uri": "file:///C:/Users/a.khan/Documents/Q4_Budget_Report.xlsx"
+  },
+  {
+    "timestamp": "2026-12-18T23:34:00+00:00",
+    "app_name": "Windows Explorer",
+    "activity_type": 16,
+    "display_text": "client_data_2026.zip",
+    "content_uri": "file:///C:/Users/a.khan/Downloads/client_data_2026.zip"
+  }
+]

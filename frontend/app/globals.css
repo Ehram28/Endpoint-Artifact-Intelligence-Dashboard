@@ -18,6 +18,12 @@
   --color-type-browser: #fb923c;
   --color-type-jumplist: #a78bfa;
   --color-type-registry: #facc15;
+  --color-type-recyclebin: #f472b6;
+  --color-type-shimcache: #38bdf8;
+  --color-type-amcache: #60a5fa;
+  --color-type-shellbags: #a3e635;
+  --color-type-mft: #fb7185;
+  --color-type-wintimeline: #22d3ee;
 
   --font-sans: ui-sans-serif, system-ui, "Segoe UI", Roboto, Helvetica, Arial,
     sans-serif;

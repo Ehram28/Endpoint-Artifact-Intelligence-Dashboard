@@ -19,8 +19,11 @@ _KNOWN_SUFFIXES = {
     ".customdestinations-ms",
     ".dat",
     ".hive",
+    ".hve",
+    ".mft",
 }
 _HIVE_NAMES = {"ntuser.dat", "system", "software", "sam", "security", "usrclass.dat"}
+_SPECIAL_NAMES = {"$mft", "amcache.hve", "activitiescache.db"}
 
 
 def _file_hash(path: Path) -> str:
@@ -61,6 +64,8 @@ def ingest_path(store: ArtifactStore, path: str | Path) -> dict:
             candidate.suffix.lower() not in _KNOWN_SUFFIXES
             and candidate.name != "History"
             and candidate.name.lower() not in _HIVE_NAMES
+            and candidate.name.lower() not in _SPECIAL_NAMES
+            and not candidate.name.lower().startswith("$i")
         ):
             continue
         try:

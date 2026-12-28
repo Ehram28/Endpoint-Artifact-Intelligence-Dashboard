@@ -1,0 +1,14 @@
+[
+  {
+    "timestamp": "2026-12-18T09:40:00+00:00",
+    "executable_path": "C:\\Program Files\\Microsoft Office\\root\\Office16\\OUTLOOK.EXE",
+    "executed": true,
+    "cache_position": 1
+  },
+  {
+    "timestamp": "2026-12-18T23:31:00+00:00",
+    "executable_path": "C:\\Users\\a.khan\\Downloads\\INVOICE_VIEWER.EXE",
+    "executed": true,
+    "cache_position": 0
+  }
+]

@@ -332,9 +332,11 @@ function EmptyState({
       <p className="mt-1.5 text-sm text-muted">
         The evidence store is empty. Load the built-in sample investigation —
         a coherent after-hours intrusion storyline across Prefetch, LNK,
-        Event Log, browser, Jump List and registry artifacts — or upload
+        Event Log, browser, Jump List, registry, Recycle Bin, ShimCache,
+        Amcache, ShellBags, $MFT and Windows Timeline artifacts — or upload
         your own evidence files (.pf, .lnk, .evtx, Chrome/Edge History,
-        *.automaticDestinations-ms, NTUSER.DAT / SYSTEM hives, JSON imports).
+        *.automaticDestinations-ms, NTUSER.DAT / SYSTEM / Amcache.hve
+        hives, $I files, $MFT, ActivitiesCache.db, JSON imports).
       </p>
       <div className="mt-5 flex flex-wrap justify-center gap-2.5">
         <button

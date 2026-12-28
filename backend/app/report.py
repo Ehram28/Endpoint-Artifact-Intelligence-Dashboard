@@ -21,6 +21,12 @@ _TYPE_LABELS = {
     "browser": "Browser History",
     "jumplist": "Jump List",
     "registry": "Registry",
+    "recyclebin": "Recycle Bin ($I)",
+    "shimcache": "ShimCache",
+    "amcache": "Amcache",
+    "shellbags": "ShellBags",
+    "mft": "$MFT",
+    "win_timeline": "Windows Timeline",
 }
 
 

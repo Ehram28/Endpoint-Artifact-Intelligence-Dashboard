@@ -23,6 +23,12 @@ export const SOURCE_TYPES = [
   "browser",
   "jumplist",
   "registry",
+  "recyclebin",
+  "shimcache",
+  "amcache",
+  "shellbags",
+  "mft",
+  "win_timeline",
 ] as const;
 export type SourceType = (typeof SOURCE_TYPES)[number];
 

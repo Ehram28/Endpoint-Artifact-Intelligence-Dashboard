@@ -10,7 +10,11 @@ a USB mass-storage device connected minutes before the staging, a
 UserAssist record of the suspicious execution, a RecentDocs entry, a
 Run-key persistence entry pointing into AppData, and Jump List entries
 for the budget report (daytime) and the staged archive (late night).
-Totals: 27 artifacts, 13 flagged.
+Phase 4 adds $MFT file-creation records (including a timestomped
+persistence binary), ShimCache + Amcache execution corroboration,
+ShellBags browsing of the USB folder, a Windows Timeline file-open,
+and a Recycle Bin deletion of the staged archive (cleanup).
+Totals: 40 artifacts, 20 flagged.
 
 The writers below produce *valid* uncompressed Prefetch files, Shell
 Links and a Chrome History database that the real parsers read, so the
@@ -221,19 +225,25 @@ def generate_sample_data(base_dir: Path = SAMPLE_DIR, force: bool = False) -> Pa
     unless *force* is set.
     """
     marker = base_dir / "logon_events.json"
-    registry_marker = base_dir / "registry_events.json"
-    jumplist_marker = base_dir / "jumplist_events.json"
+    json_sets = {
+        "registry_events.json": _registry_events,
+        "jumplist_events.json": _jumplist_events,
+        "recyclebin_events.json": _recyclebin_events,
+        "shimcache_events.json": _shimcache_events,
+        "amcache_events.json": _amcache_events,
+        "shellbags_events.json": _shellbags_events,
+        "mft_events.json": _mft_events,
+        "win_timeline_events.json": _win_timeline_events,
+    }
     if marker.exists() and not force:
-        # Phase 1/2 sample already generated: keep those files byte-for-
-        # byte (dedupe hashes stay stable) and only add the Phase 3 set.
-        if not registry_marker.exists():
-            registry_marker.write_text(
-                json.dumps(_registry_events(), indent=2), encoding="utf-8"
-            )
-        if not jumplist_marker.exists():
-            jumplist_marker.write_text(
-                json.dumps(_jumplist_events(), indent=2), encoding="utf-8"
-            )
+        # Earlier sample already generated: keep existing files byte-
+        # for-byte (dedupe hashes stay stable), only add missing sets.
+        for filename, builder in json_sets.items():
+            target = base_dir / filename
+            if not target.exists():
+                target.write_text(
+                    json.dumps(builder(), indent=2), encoding="utf-8"
+                )
         return base_dir
     base_dir.mkdir(parents=True, exist_ok=True)
 
@@ -332,12 +342,10 @@ def generate_sample_data(base_dir: Path = SAMPLE_DIR, force: bool = False) -> Pa
         event(4634, 23, 52, 10, EXTERNAL_IP),     # logoff
     ]
     marker.write_text(json.dumps(events, indent=2), encoding="utf-8")
-    registry_marker.write_text(
-        json.dumps(_registry_events(), indent=2), encoding="utf-8"
-    )
-    jumplist_marker.write_text(
-        json.dumps(_jumplist_events(), indent=2), encoding="utf-8"
-    )
+    for filename, builder in json_sets.items():
+        (base_dir / filename).write_text(
+            json.dumps(builder(), indent=2), encoding="utf-8"
+        )
     return base_dir
 
 
@@ -414,3 +422,157 @@ def load_sample_data(store: ArtifactStore, base_dir: Path = SAMPLE_DIR) -> dict:
     """Generate (if needed) and ingest the sample set into *store*."""
     generate_sample_data(base_dir)
     return ingest_path(store, base_dir)
+
+
+def _recyclebin_events() -> list[dict]:
+    """Recycle Bin $I entries: daytime tidy-up + late-night cleanup."""
+    return [
+        {
+            "timestamp": _dt(16, 5).isoformat(),
+            "original_path": rf"C:\Users\{USER}\Documents\old_draft.docx",
+            "file_size": 48_213,
+            "format_version": 2,
+        },
+        {
+            # The staged archive's local copy deleted before logoff.
+            "timestamp": _dt(23, 48).isoformat(),
+            "original_path": rf"C:\Users\{USER}\Documents\client_data_2026.zip",
+            "file_size": 84_221_952,
+            "format_version": 2,
+        },
+    ]
+
+
+def _shimcache_events() -> list[dict]:
+    """ShimCache entries corroborating the executions."""
+    return [
+        {
+            "timestamp": _dt(9, 40).isoformat(),
+            "executable_path": (
+                r"C:\Program Files\Microsoft Office\root\Office16\OUTLOOK.EXE"
+            ),
+            "executed": True,
+            "cache_position": 1,
+        },
+        {
+            "timestamp": _dt(23, 31).isoformat(),
+            "executable_path": rf"C:\Users\{USER}\Downloads\INVOICE_VIEWER.EXE",
+            "executed": True,
+            "cache_position": 0,
+        },
+    ]
+
+
+def _amcache_events() -> list[dict]:
+    """Amcache entries with SHA1s (fictional hashes for the sample)."""
+    return [
+        {
+            "timestamp": _dt(9, 40).isoformat(),
+            "full_path": (
+                r"C:\Program Files\Microsoft Office\root\Office16\OUTLOOK.EXE"
+            ),
+            "sha1": "a94a8fe5ccb19ba61c4c0873d391e987982fbbd3",
+            "file_size": 28_311_552,
+            "publisher": "Microsoft Corporation",
+            "product_name": "Microsoft Outlook",
+            "version": "16.0.17928.20114",
+        },
+        {
+            "timestamp": _dt(23, 31).isoformat(),
+            "full_path": rf"C:\Users\{USER}\Downloads\INVOICE_VIEWER.EXE",
+            "sha1": "7c4a8d09ca3762af61e59520943dc26494f8941b",
+            "file_size": 1_204_224,
+            "publisher": "",
+            "product_name": "",
+            "version": "",
+        },
+    ]
+
+
+def _shellbags_events() -> list[dict]:
+    """ShellBags folder browsing: Documents by day, USB by night."""
+    return [
+        {
+            "timestamp": _dt(13, 30).isoformat(),
+            "folder_path": rf"C:\Users\{USER}\Documents",
+        },
+        {
+            # USB backup folder browsed just before the archive copy.
+            "timestamp": _dt(23, 33).isoformat(),
+            "folder_path": r"E:\backup",
+        },
+    ]
+
+
+def _mft_events() -> list[dict]:
+    """$MFT creation records, including one timestomped binary."""
+    return [
+        {
+            # Dropped into Temp two minutes before it was run.
+            "timestamp": _dt(23, 29).isoformat(),
+            "file_name": "INVOICE_VIEWER.EXE",
+            "full_path": (
+                rf"\Users\{USER}\AppData\Local\Temp\INVOICE_VIEWER.EXE"
+            ),
+            "record_number": 48213,
+            "parent_reference": 39110,
+            "file_size": 1_204_224,
+            "in_use": True,
+            "is_directory": False,
+            "si_creation": _dt(23, 29).isoformat(),
+            "fn_creation": _dt(23, 29).isoformat(),
+        },
+        {
+            # Archive created in Documents, then copied to USB.
+            "timestamp": _dt(23, 34).isoformat(),
+            "file_name": "client_data_2026.zip",
+            "full_path": rf"\Users\{USER}\Documents\client_data_2026.zip",
+            "record_number": 48220,
+            "parent_reference": 12044,
+            "file_size": 84_221_952,
+            "in_use": True,
+            "is_directory": False,
+            "si_creation": _dt(23, 34).isoformat(),
+            "fn_creation": _dt(23, 34).isoformat(),
+        },
+        {
+            # Persistence binary with a backdated $SI creation time:
+            # $FN shows it was really created at 23:41.
+            "timestamp": _dt(23, 41).isoformat(),
+            "file_name": "updater.exe",
+            "full_path": (
+                rf"\Users\{USER}\AppData\Roaming\InvoiceUpdate\updater.exe"
+            ),
+            "record_number": 48231,
+            "parent_reference": 48230,
+            "file_size": 412_672,
+            "in_use": True,
+            "is_directory": False,
+            "si_creation": datetime(2026, 1, 15, 10, 0, tzinfo=timezone.utc).isoformat(),
+            "fn_creation": _dt(23, 41).isoformat(),
+        },
+    ]
+
+
+def _win_timeline_events() -> list[dict]:
+    """Windows Timeline file-open activities."""
+    return [
+        {
+            "timestamp": _dt(13, 30).isoformat(),
+            "app_name": "EXCEL.EXE",
+            "activity_type": 16,
+            "display_text": "Q4_Budget_Report.xlsx",
+            "content_uri": (
+                f"file:///C:/Users/{USER}/Documents/Q4_Budget_Report.xlsx"
+            ),
+        },
+        {
+            "timestamp": _dt(23, 34).isoformat(),
+            "app_name": "Windows Explorer",
+            "activity_type": 16,
+            "display_text": "client_data_2026.zip",
+            "content_uri": (
+                f"file:///C:/Users/{USER}/Downloads/client_data_2026.zip"
+            ),
+        },
+    ]

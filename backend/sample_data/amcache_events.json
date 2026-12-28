@@ -1,0 +1,20 @@
+[
+  {
+    "timestamp": "2026-12-18T09:40:00+00:00",
+    "full_path": "C:\\Program Files\\Microsoft Office\\root\\Office16\\OUTLOOK.EXE",
+    "sha1": "a94a8fe5ccb19ba61c4c0873d391e987982fbbd3",
+    "file_size": 28311552,
+    "publisher": "Microsoft Corporation",
+    "product_name": "Microsoft Outlook",
+    "version": "16.0.17928.20114"
+  },
+  {
+    "timestamp": "2026-12-18T23:31:00+00:00",
+    "full_path": "C:\\Users\\a.khan\\Downloads\\INVOICE_VIEWER.EXE",
+    "sha1": "7c4a8d09ca3762af61e59520943dc26494f8941b",
+    "file_size": 1204224,
+    "publisher": "",
+    "product_name": "",
+    "version": ""
+  }
+]

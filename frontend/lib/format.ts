@@ -9,6 +9,12 @@ export const TYPE_LABELS: Record<string, string> = {
   browser: "Browser",
   jumplist: "Jump List",
   registry: "Registry",
+  recyclebin: "Recycle Bin",
+  shimcache: "ShimCache",
+  amcache: "Amcache",
+  shellbags: "ShellBags",
+  mft: "$MFT",
+  win_timeline: "Win Timeline",
 };
 
 export const TYPE_DESCRIPTIONS: Record<string, string> = {
@@ -18,6 +24,12 @@ export const TYPE_DESCRIPTIONS: Record<string, string> = {
   browser: "Chrome / Edge history",
   jumplist: "Recent items per application",
   registry: "UserAssist · USB · Run keys · RecentDocs",
+  recyclebin: "Deleted files ($I metadata)",
+  shimcache: "AppCompatCache execution evidence",
+  amcache: "Program/file presence + SHA1",
+  shellbags: "Folders browsed in Explorer",
+  mft: "NTFS file records · timestomping",
+  win_timeline: "ActivitiesCache app/file activity",
 };
 
 /** Tailwind classes per source type (solid colours, no gradients). */
@@ -66,6 +78,48 @@ export const TYPE_STYLES: Record<
     border: "border-type-registry/40",
     dot: "bg-type-registry",
     bar: "bg-type-registry",
+  },
+  recyclebin: {
+    text: "text-type-recyclebin",
+    bg: "bg-type-recyclebin/10",
+    border: "border-type-recyclebin/40",
+    dot: "bg-type-recyclebin",
+    bar: "bg-type-recyclebin",
+  },
+  shimcache: {
+    text: "text-type-shimcache",
+    bg: "bg-type-shimcache/10",
+    border: "border-type-shimcache/40",
+    dot: "bg-type-shimcache",
+    bar: "bg-type-shimcache",
+  },
+  amcache: {
+    text: "text-type-amcache",
+    bg: "bg-type-amcache/10",
+    border: "border-type-amcache/40",
+    dot: "bg-type-amcache",
+    bar: "bg-type-amcache",
+  },
+  shellbags: {
+    text: "text-type-shellbags",
+    bg: "bg-type-shellbags/10",
+    border: "border-type-shellbags/40",
+    dot: "bg-type-shellbags",
+    bar: "bg-type-shellbags",
+  },
+  mft: {
+    text: "text-type-mft",
+    bg: "bg-type-mft/10",
+    border: "border-type-mft/40",
+    dot: "bg-type-mft",
+    bar: "bg-type-mft",
+  },
+  win_timeline: {
+    text: "text-type-wintimeline",
+    bg: "bg-type-wintimeline/10",
+    border: "border-type-wintimeline/40",
+    dot: "bg-type-wintimeline",
+    bar: "bg-type-wintimeline",
   },
 };
 
