@@ -2,36 +2,47 @@
 
 /**
  * Endpoint Artifact Intelligence Dashboard — single-page investigator UI.
- * Views: Overview / Timeline / Explorer, backed by the FastAPI backend.
+ * Views: Overview / Timeline / Explorer / IOCs, scoped to the active
+ * case, backed by the FastAPI backend.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   API_BASE,
+  createCase,
+  deleteCase,
   downloadReport,
+  fetchCases,
   fetchHealth,
   fetchStats,
   ingestFile,
   loadSampleData,
   type Artifact,
+  type CaseInfo,
   type Stats,
 } from "@/lib/api";
 import Header, { type ActionResult } from "@/components/Header";
 import Overview from "@/components/Overview";
 import Timeline from "@/components/Timeline";
 import Explorer from "@/components/Explorer";
+import IocPanel from "@/components/IocPanel";
 import ArtifactDetail from "@/components/ArtifactDetail";
 
-type Tab = "overview" | "timeline" | "explorer";
+type Tab = "overview" | "timeline" | "explorer" | "iocs";
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "timeline", label: "Timeline" },
   { id: "explorer", label: "Artifact Explorer" },
+  { id: "iocs", label: "IOCs" },
 ];
+
+const CASE_STORAGE_KEY = "eaid.activeCaseId";
 
 export default function Home() {
   const [online, setOnline] = useState<boolean | null>(null);
+  const [cases, setCases] = useState<CaseInfo[]>([]);
+  const [caseId, setCaseId] = useState<number | null>(null);
   const [stats, setStats] = useState<Stats | null>(null);
   const [tab, setTab] = useState<Tab>("overview");
   const [refreshKey, setRefreshKey] = useState(0);
@@ -48,13 +59,42 @@ export default function Home() {
     noticeTimer.current = setTimeout(() => setNotice(null), 8000);
   }, []);
 
-  const refreshStats = useCallback(async () => {
+  const refreshCases = useCallback(async (): Promise<CaseInfo[]> => {
     try {
-      setStats(await fetchStats());
+      const result = await fetchCases();
+      setCases(result.items);
+      return result.items;
+    } catch {
+      return [];
+    }
+  }, []);
+
+  const refreshStats = useCallback(async (forCaseId: number | null) => {
+    if (forCaseId == null) return;
+    try {
+      setStats(await fetchStats(forCaseId));
     } catch {
       /* offline state is driven by the health poll */
     }
   }, []);
+
+  // Initial case selection: stored choice, else first case with
+  // artifacts, else the Default case.
+  const initialiseCases = useCallback(async () => {
+    const items = await refreshCases();
+    if (items.length === 0) return;
+    setCaseId((current) => {
+      if (current != null && items.some((c) => c.id === current)) {
+        return current;
+      }
+      const stored = Number(
+        window.localStorage.getItem(CASE_STORAGE_KEY) ?? NaN,
+      );
+      if (items.some((c) => c.id === stored)) return stored;
+      const withArtifacts = items.find((c) => c.artifact_count > 0);
+      return (withArtifacts ?? items[0]).id;
+    });
+  }, [refreshCases]);
 
   // Backend health poll — drives the status dot and offline/empty states,
   // and auto-recovers when the backend comes back.
@@ -65,7 +105,7 @@ export default function Home() {
         await fetchHealth();
         if (!cancelled) {
           setOnline((was) => {
-            if (was !== true) void refreshStats();
+            if (was !== true) void initialiseCases();
             return true;
           });
         }
@@ -79,23 +119,79 @@ export default function Home() {
       cancelled = true;
       clearInterval(id);
     };
-  }, [refreshStats]);
+  }, [initialiseCases]);
 
   useEffect(() => {
-    if (online) void refreshStats();
-  }, [online, refreshKey, refreshStats]);
+    if (online && caseId != null) {
+      window.localStorage.setItem(CASE_STORAGE_KEY, String(caseId));
+      void refreshStats(caseId);
+    }
+  }, [online, caseId, refreshKey, refreshStats]);
+
+  const handleCaseChange = useCallback((nextCaseId: number) => {
+    setCaseId(nextCaseId);
+    setStats(null);
+    setSelected(null);
+    setExplorerFlaggedOnly(false);
+  }, []);
+
+  const handleCreateCase = useCallback(
+    async (name: string, description: string): Promise<boolean> => {
+      try {
+        const created = await createCase(name, description);
+        await refreshCases();
+        handleCaseChange(created.id);
+        showNotice({
+          kind: "success",
+          text: `Case "${created.name}" created and selected. Upload evidence to fill it.`,
+        });
+        return true;
+      } catch (e) {
+        showNotice({
+          kind: "error",
+          text: `Could not create case: ${e instanceof Error ? e.message : "unknown error"}`,
+        });
+        return false;
+      }
+    },
+    [handleCaseChange, refreshCases, showNotice],
+  );
+
+  const handleDeleteCase = useCallback(async () => {
+    if (caseId == null) return;
+    const deleted = cases.find((c) => c.id === caseId);
+    try {
+      await deleteCase(caseId);
+      const items = await refreshCases();
+      const fallback =
+        items.find((c) => c.artifact_count > 0) ?? items[0] ?? null;
+      if (fallback) handleCaseChange(fallback.id);
+      setRefreshKey((k) => k + 1);
+      showNotice({
+        kind: "success",
+        text: `Case "${deleted?.name ?? caseId}" deleted with all its artifacts.`,
+      });
+    } catch (e) {
+      showNotice({
+        kind: "error",
+        text: `Could not delete case: ${e instanceof Error ? e.message : "unknown error"}`,
+      });
+    }
+  }, [caseId, cases, handleCaseChange, refreshCases, showNotice]);
 
   const handleLoadSample = useCallback(async () => {
     setBusy(true);
     try {
       const result = await loadSampleData();
+      await refreshCases();
+      setCaseId(result.case.id);
       setStats(result.stats);
       setRefreshKey((k) => k + 1);
       showNotice({
         kind: "success",
         text:
           result.inserted > 0
-            ? `Sample case loaded: ${result.inserted} artifacts inserted (${result.skipped_duplicates} duplicates skipped).`
+            ? `Sample case loaded: ${result.inserted} artifacts inserted (${result.skipped_duplicates} duplicates skipped), IOCs seeded.`
             : `Sample case already loaded — ${result.skipped_duplicates} duplicates skipped, nothing new inserted.`,
       });
     } catch (e) {
@@ -106,7 +202,7 @@ export default function Home() {
     } finally {
       setBusy(false);
     }
-  }, [showNotice]);
+  }, [refreshCases, showNotice]);
 
   const handleUpload = useCallback(
     async (files: FileList) => {
@@ -116,7 +212,7 @@ export default function Home() {
       const failures: string[] = [];
       for (const file of Array.from(files)) {
         try {
-          const result = await ingestFile(file);
+          const result = await ingestFile(file, caseId ?? undefined);
           inserted += result.inserted;
           skipped += result.skipped_duplicates;
         } catch (e) {
@@ -125,6 +221,7 @@ export default function Home() {
           );
         }
       }
+      await refreshCases();
       setRefreshKey((k) => k + 1);
       if (failures.length === 0) {
         showNotice({
@@ -139,13 +236,13 @@ export default function Home() {
       }
       setBusy(false);
     },
-    [showNotice],
+    [caseId, refreshCases, showNotice],
   );
 
   const handleDownloadReport = useCallback(async () => {
     setReportBusy(true);
     try {
-      await downloadReport();
+      await downloadReport(caseId ?? undefined);
       showNotice({ kind: "success", text: "PDF investigation report downloaded." });
     } catch (e) {
       showNotice({
@@ -155,8 +252,16 @@ export default function Home() {
     } finally {
       setReportBusy(false);
     }
-  }, [showNotice]);
+  }, [caseId, showNotice]);
 
+  // Lightweight refresh after note/bookmark/IOC changes: stats + case
+  // counts, without remounting the current view.
+  const handleChanged = useCallback(() => {
+    void refreshCases();
+    void refreshStats(caseId);
+  }, [caseId, refreshCases, refreshStats]);
+
+  const activeCase = cases.find((c) => c.id === caseId) ?? null;
   const isEmpty = online === true && stats !== null && stats.total === 0;
 
   return (
@@ -164,6 +269,11 @@ export default function Home() {
       <Header
         online={online}
         busy={busy}
+        cases={cases}
+        caseId={caseId}
+        onCaseChange={handleCaseChange}
+        onCreateCase={handleCreateCase}
+        onDeleteCase={handleDeleteCase}
         onLoadSample={handleLoadSample}
         onUpload={handleUpload}
         onDownloadReport={handleDownloadReport}
@@ -186,16 +296,10 @@ export default function Home() {
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-5 sm:px-6">
         {online === false ? (
           <OfflineState />
-        ) : online === null || stats === null ? (
+        ) : online === null || stats === null || caseId === null ? (
           <p className="py-16 text-center font-mono text-sm text-muted">
             Connecting to backend at {API_BASE}…
           </p>
-        ) : isEmpty ? (
-          <EmptyState
-            busy={busy}
-            onLoadSample={handleLoadSample}
-            onUpload={handleUpload}
-          />
         ) : (
           <>
             <nav
@@ -220,32 +324,67 @@ export default function Home() {
                       {stats.flagged}
                     </span>
                   )}
+                  {t.id === "iocs" && stats.ioc_matched_artifacts > 0 && (
+                    <span className="ms-2 rounded-full bg-warn/15 px-1.5 py-0.5 font-mono text-[11px] text-warn">
+                      {stats.ioc_matched_artifacts}
+                    </span>
+                  )}
                 </button>
               ))}
             </nav>
 
-            {tab === "overview" && (
-              <Overview
-                stats={stats}
-                refreshKey={refreshKey}
-                onSelect={setSelected}
-                onExploreFlagged={() => {
-                  setExplorerFlaggedOnly(true);
-                  setTab("explorer");
-                }}
+            {isEmpty && tab !== "iocs" ? (
+              <EmptyState
+                busy={busy}
+                caseName={activeCase?.name ?? "this case"}
+                onLoadSample={handleLoadSample}
+                onUpload={handleUpload}
               />
-            )}
-            {tab === "timeline" && (
-              <Timeline refreshKey={refreshKey} onSelect={setSelected} />
-            )}
-            {tab === "explorer" && (
-              <Explorer
-                refreshKey={refreshKey}
-                flaggedOnly={explorerFlaggedOnly}
-                onFlaggedOnlyChange={setExplorerFlaggedOnly}
-                onSelect={setSelected}
-                onNotice={showNotice}
-              />
+            ) : (
+              <>
+                {tab === "overview" && (
+                  <Overview
+                    stats={stats}
+                    caseId={caseId}
+                    refreshKey={refreshKey}
+                    onSelect={setSelected}
+                    onExploreFlagged={() => {
+                      setExplorerFlaggedOnly(true);
+                      setTab("explorer");
+                    }}
+                  />
+                )}
+                {tab === "timeline" && (
+                  <Timeline
+                    caseId={caseId}
+                    refreshKey={refreshKey}
+                    onSelect={setSelected}
+                    onChanged={handleChanged}
+                  />
+                )}
+                {tab === "explorer" && (
+                  <Explorer
+                    caseId={caseId}
+                    refreshKey={refreshKey}
+                    flaggedOnly={explorerFlaggedOnly}
+                    onFlaggedOnlyChange={setExplorerFlaggedOnly}
+                    onSelect={setSelected}
+                    onNotice={showNotice}
+                    onChanged={handleChanged}
+                  />
+                )}
+                {tab === "iocs" && (
+                  <IocPanel
+                    caseId={caseId}
+                    refreshKey={refreshKey}
+                    onChanged={() => {
+                      handleChanged();
+                      setRefreshKey((k) => k + 1);
+                    }}
+                    onNotice={showNotice}
+                  />
+                )}
+              </>
             )}
           </>
         )}
@@ -255,6 +394,7 @@ export default function Home() {
         <p className="mx-auto max-w-7xl font-mono text-[11px] text-faint">
           Endpoint Artifact Intelligence Dashboard · API {API_BASE} · all
           timestamps UTC
+          {activeCase && <> · case: {activeCase.name}</>}
         </p>
       </footer>
 
@@ -262,6 +402,11 @@ export default function Home() {
         <ArtifactDetail
           artifact={selected}
           onClose={() => setSelected(null)}
+          onUpdated={(updated) => {
+            setSelected(updated);
+            handleChanged();
+            setRefreshKey((k) => k + 1);
+          }}
         />
       )}
     </div>
@@ -304,10 +449,12 @@ function OfflineState() {
 
 function EmptyState({
   busy,
+  caseName,
   onLoadSample,
   onUpload,
 }: {
   busy: boolean;
+  caseName: string;
   onLoadSample: () => void;
   onUpload: (files: FileList) => void;
 }) {
@@ -330,13 +477,15 @@ function EmptyState({
       </svg>
       <h2 className="mt-3 text-lg font-semibold text-fg">No artifacts yet</h2>
       <p className="mt-1.5 text-sm text-muted">
-        The evidence store is empty. Load the built-in sample investigation —
-        a coherent after-hours intrusion storyline across Prefetch, LNK,
-        Event Log, browser, Jump List, registry, Recycle Bin, ShimCache,
-        Amcache, ShellBags, $MFT and Windows Timeline artifacts — or upload
-        your own evidence files (.pf, .lnk, .evtx, Chrome/Edge History,
-        *.automaticDestinations-ms, NTUSER.DAT / SYSTEM / Amcache.hve
-        hives, $I files, $MFT, ActivitiesCache.db, JSON imports).
+        Case <span className="font-medium text-fg">{caseName}</span> is
+        empty. Load the built-in sample investigation — a coherent
+        after-hours intrusion storyline across Prefetch, LNK, Event Log,
+        browser, Jump List, registry, Recycle Bin, ShimCache, Amcache,
+        ShellBags, $MFT and Windows Timeline artifacts, with seeded IOCs —
+        or upload your own evidence files (.pf, .lnk, .evtx, Chrome/Edge
+        History, *.automaticDestinations-ms, NTUSER.DAT / SYSTEM /
+        Amcache.hve hives, $I files, $MFT, ActivitiesCache.db, JSON
+        imports) into this case.
       </p>
       <div className="mt-5 flex flex-wrap justify-center gap-2.5">
         <button

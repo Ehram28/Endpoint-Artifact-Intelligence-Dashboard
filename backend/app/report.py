@@ -1,7 +1,8 @@
 """Professional PDF investigation report (reportlab Platypus).
 
 Sections: cover header + generation time, executive summary, flagged
-findings (with reasons), chronological timeline table, and artifact
+findings (with reasons), MITRE ATT&CK technique summary, IOC matches,
+analyst notes/bookmarks, chronological timeline table, and artifact
 inventory by source type. Page numbers in the footer.
 """
 
@@ -11,6 +12,7 @@ import io
 from collections import Counter
 from datetime import datetime, timezone
 
+from .attack import summarise_techniques
 from .common import isoformat_utc
 from .models import ArtifactRecord
 
@@ -37,6 +39,8 @@ def _fmt_ts(record: ArtifactRecord) -> str:
 def build_pdf_report(
     records: list[ArtifactRecord],
     generated_at: datetime | None = None,
+    case_name: str | None = None,
+    iocs: list[dict] | None = None,
 ) -> bytes:
     """Build the PDF report for *records* (chronological order)."""
     try:
@@ -57,7 +61,11 @@ def build_pdf_report(
         ) from exc
 
     generated_at = generated_at or datetime.now(timezone.utc)
-    flagged = [r for r in records if r.flagged]
+    flagged = [r for r in records if r.effective_flagged]
+    bookmarked = [r for r in records if r.bookmarked]
+    noted = [r for r in records if r.note.strip()]
+    ioc_matched = [r for r in records if r.ioc_matches]
+    techniques = summarise_techniques(records)
     by_type = Counter(r.source_type for r in records)
     flagged_by_type = Counter(r.source_type for r in flagged)
 
@@ -113,8 +121,9 @@ def build_pdf_report(
     story: list = [
         Paragraph("Endpoint Artifact Intelligence Report", title_style),
         Paragraph(
-            "Digital forensics artifact analysis — generated "
-            f"{isoformat_utc(generated_at)}",
+            "Digital forensics artifact analysis"
+            + (f" — case: {_escape(case_name)}" if case_name else "")
+            + f" — generated {isoformat_utc(generated_at)}",
             subtitle_style,
         ),
         Spacer(1, 6 * mm),
@@ -136,8 +145,11 @@ def build_pdf_report(
             "explainable detection rules (suspicious execution paths, "
             "removable-media activity, file-sharing/paste domains, "
             "failed-logon bursts, autostart persistence and USB "
-            "mass-storage connections). Flagged findings are listed "
-            "first, followed by the full chronological timeline.",
+            "mass-storage connections) or matched a case IOC. Flag "
+            "reasons carry MITRE ATT&amp;CK technique tags. Flagged "
+            "findings are listed first, followed by the ATT&amp;CK "
+            "summary, IOC matches, analyst notes and the full "
+            "chronological timeline.",
             body_style,
         )
     )
@@ -147,6 +159,12 @@ def build_pdf_report(
          Paragraph(str(len(records)), cell_style)],
         [Paragraph("Flagged artifacts", cell_style),
          Paragraph(str(len(flagged)), cell_style)],
+        [Paragraph("IOC-matched artifacts", cell_style),
+         Paragraph(str(len(ioc_matched)), cell_style)],
+        [Paragraph("Bookmarked artifacts", cell_style),
+         Paragraph(str(len(bookmarked)), cell_style)],
+        [Paragraph("Artifacts with analyst notes", cell_style),
+         Paragraph(str(len(noted)), cell_style)],
         [Paragraph("Earliest activity", cell_style),
          Paragraph(_fmt_ts(records[0]) if records else "—", cell_style)],
         [Paragraph("Latest activity", cell_style),
@@ -182,7 +200,9 @@ def build_pdf_report(
                     ),
                     Paragraph(_escape(record.title), cell_style),
                     Paragraph(
-                        "<br/>".join(_escape(r) for r in record.flag_reasons),
+                        "<br/>".join(
+                            _escape(r) for r in record.all_flag_reasons
+                        ),
                         cell_style,
                     ),
                 ]
@@ -191,6 +211,76 @@ def build_pdf_report(
             styled_table(
                 findings_data, [32 * mm, 24 * mm, 52 * mm, 62 * mm]
             )
+        )
+
+    # -- MITRE ATT&CK summary ---------------------------------------------
+    story.append(Paragraph("MITRE ATT&amp;CK Techniques Observed", heading_style))
+    if not techniques:
+        story.append(
+            Paragraph(
+                "No ATT&amp;CK techniques were mapped from the flag rules.",
+                body_style,
+            )
+        )
+    else:
+        attack_data = [
+            header_row(["Technique", "Name", "Tactic", "Artifacts"])
+        ]
+        for technique in techniques:
+            attack_data.append(
+                [
+                    Paragraph(technique["id"], cell_style),
+                    Paragraph(_escape(technique["name"]), cell_style),
+                    Paragraph(_escape(technique["tactic"]), cell_style),
+                    Paragraph(str(technique["count"]), cell_style),
+                ]
+            )
+        story.append(styled_table(attack_data, [28 * mm, 82 * mm, 35 * mm, 25 * mm]))
+
+    # -- IOC matches --------------------------------------------------------
+    story.append(Paragraph("Indicators of Compromise (IOCs)", heading_style))
+    if not iocs:
+        story.append(
+            Paragraph("No IOCs are defined for this case.", body_style)
+        )
+    else:
+        ioc_data = [header_row(["Type", "Indicator", "Label", "Matches"])]
+        for ioc in iocs:
+            ioc_data.append(
+                [
+                    Paragraph(_escape(ioc["type"].upper()), cell_style),
+                    Paragraph(_escape(ioc["value"]), cell_style),
+                    Paragraph(_escape(ioc.get("label") or "—"), cell_style),
+                    Paragraph(str(ioc.get("match_count", 0)), cell_style),
+                ]
+            )
+        story.append(styled_table(ioc_data, [22 * mm, 62 * mm, 61 * mm, 25 * mm]))
+
+    # -- Analyst notes & bookmarks ------------------------------------------
+    story.append(Paragraph("Analyst Notes &amp; Bookmarks", heading_style))
+    annotated = [r for r in records if r.bookmarked or r.note.strip()]
+    if not annotated:
+        story.append(
+            Paragraph(
+                "No artifacts are bookmarked or carry analyst notes.",
+                body_style,
+            )
+        )
+    else:
+        notes_data = [
+            header_row(["Timestamp (UTC)", "Artifact", "Bookmarked", "Analyst note"])
+        ]
+        for record in annotated:
+            notes_data.append(
+                [
+                    Paragraph(_fmt_ts(record), cell_style),
+                    Paragraph(_escape(record.title), cell_style),
+                    Paragraph("Yes" if record.bookmarked else "—", cell_style),
+                    Paragraph(_escape(record.note.strip() or "—"), cell_style),
+                ]
+            )
+        story.append(
+            styled_table(notes_data, [32 * mm, 58 * mm, 22 * mm, 58 * mm])
         )
 
     # -- Chronological timeline -------------------------------------------
@@ -210,7 +300,9 @@ def build_pdf_report(
                         cell_style,
                     ),
                     Paragraph(_escape(record.title), cell_style),
-                    Paragraph("Yes" if record.flagged else "—", cell_style),
+                    Paragraph(
+                        "Yes" if record.effective_flagged else "—", cell_style
+                    ),
                 ]
             )
         story.append(

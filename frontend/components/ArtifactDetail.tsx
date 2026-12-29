@@ -1,19 +1,38 @@
 "use client";
 
-/** Modal with the full record for one artifact. */
+/**
+ * Modal with the full record for one artifact: flags + ATT&CK
+ * techniques, IOC matches, analyst note editor, bookmark toggle,
+ * and the structured detail fields.
+ */
 
-import { useEffect } from "react";
-import type { Artifact } from "@/lib/api";
+import { useEffect, useState } from "react";
+import { updateArtifact, type Artifact } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
-import { DetailFields, FlagBadge, FlagReasons, TypeBadge } from "./ui";
+import {
+  DetailFields,
+  FlagBadge,
+  FlagReasons,
+  IocBadge,
+  StarButton,
+  TechniqueChips,
+  TypeBadge,
+} from "./ui";
 
 export default function ArtifactDetail({
-  artifact,
+  artifact: initialArtifact,
   onClose,
+  onUpdated,
 }: {
   artifact: Artifact;
   onClose: () => void;
+  onUpdated: (artifact: Artifact) => void;
 }) {
+  const [artifact, setArtifact] = useState(initialArtifact);
+  const [note, setNote] = useState(initialArtifact.note);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -21,6 +40,22 @@ export default function ArtifactDetail({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
+
+  const applyUpdate = async (patch: { note?: string; bookmarked?: boolean }) => {
+    if (artifact.id == null) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const updated = await updateArtifact(artifact.id, patch);
+      setArtifact(updated);
+      setNote(updated.note);
+      onUpdated(updated);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Update failed");
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <div
@@ -41,9 +76,17 @@ export default function ArtifactDetail({
               {artifact.flagged && (
                 <FlagBadge count={artifact.flag_reasons.length} />
               )}
+              <IocBadge artifact={artifact} />
+              <TechniqueChips artifact={artifact} />
               <span className="font-mono text-xs text-faint">
                 #{artifact.id ?? "—"}
               </span>
+              <StarButton
+                bookmarked={artifact.bookmarked}
+                onToggle={() =>
+                  void applyUpdate({ bookmarked: !artifact.bookmarked })
+                }
+              />
             </div>
             <h2 className="mt-2 text-base font-semibold break-words text-fg">
               {artifact.title}
@@ -58,6 +101,30 @@ export default function ArtifactDetail({
               )}
             </p>
             <FlagReasons artifact={artifact} />
+            {artifact.attack_techniques.length > 0 && (
+              <ul className="mt-2 space-y-0.5">
+                {artifact.attack_techniques.map((technique) => (
+                  <li key={technique.id} className="text-xs text-muted">
+                    <span className="font-mono text-accent">{technique.id}</span>{" "}
+                    {technique.name}{" "}
+                    <span className="text-faint">({technique.tactic})</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {artifact.ioc_matches.length > 0 && (
+              <ul className="mt-2 space-y-0.5">
+                {artifact.ioc_matches.map((match) => (
+                  <li key={match.id} className="text-xs text-warn">
+                    IOC {match.type}:{" "}
+                    <span className="font-mono break-all">{match.value}</span>
+                    {match.label && (
+                      <span className="text-muted"> — {match.label}</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
           <button
             type="button"
@@ -68,7 +135,40 @@ export default function ArtifactDetail({
             ✕
           </button>
         </div>
+
         <div className="max-h-[65vh] overflow-y-auto px-5 py-3">
+          {/* Analyst note */}
+          <div className="border-b border-line/60 pb-4">
+            <label
+              htmlFor="artifact-note"
+              className="text-xs font-medium tracking-wide text-muted uppercase"
+            >
+              Analyst note
+            </label>
+            <textarea
+              id="artifact-note"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              rows={3}
+              placeholder="Add investigation notes for this artifact…"
+              className="mt-1.5 w-full rounded border border-line bg-ink px-3 py-2 text-sm text-fg placeholder:text-faint focus:border-accent/60 focus:outline-none"
+            />
+            <div className="mt-2 flex items-center gap-3">
+              <button
+                type="button"
+                disabled={saving || note === artifact.note}
+                onClick={() => void applyUpdate({ note })}
+                className="rounded border border-accent-dim bg-accent-dim/30 px-3 py-1.5 text-sm font-medium text-accent transition-colors hover:bg-accent-dim/50 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {saving ? "Saving…" : "Save note"}
+              </button>
+              {artifact.bookmarked && (
+                <span className="text-xs text-warn">Bookmarked</span>
+              )}
+              {error && <span className="text-xs text-danger">{error}</span>}
+            </div>
+          </div>
+
           <DetailFields details={artifact.details} />
         </div>
       </div>

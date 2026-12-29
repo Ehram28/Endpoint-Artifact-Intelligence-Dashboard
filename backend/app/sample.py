@@ -14,7 +14,11 @@ Phase 4 adds $MFT file-creation records (including a timestomped
 persistence binary), ShimCache + Amcache execution corroboration,
 ShellBags browsing of the USB folder, a Windows Timeline file-open,
 and a Recycle Bin deletion of the staged archive (cleanup).
-Totals: 40 artifacts, 20 flagged.
+Phase 5 loads the scenario into its own case and seeds three sample
+IOCs (attacker IP, file-sharing domain, the Amcache SHA1); the IP IOC
+also matches the successful RDP logon, special-privilege logon and
+logoff from that address, so totals are 40 artifacts, 23 flagged
+(20 by rules, 3 more by IOC match).
 
 The writers below produce *valid* uncompressed Prefetch files, Shell
 Links and a Chrome History database that the real parsers read, so the
@@ -30,7 +34,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .common import datetime_to_chrome_time, datetime_to_filetime
-from .db import ArtifactStore
+from .db import SAMPLE_CASE_NAME, ArtifactStore
 from .ingest import ingest_path
 
 SAMPLE_DIR = Path(__file__).resolve().parent.parent / "sample_data"
@@ -38,6 +42,32 @@ SAMPLE_DIR = Path(__file__).resolve().parent.parent / "sample_data"
 USER = "a.khan"
 HOST = "WS-FINANCE-07"
 EXTERNAL_IP = "185.220.101.47"
+
+SAMPLE_CASE_DESCRIPTION = (
+    "Built-in fictional investigation: after-hours intrusion on "
+    "WS-FINANCE-07 (user a.khan), 18 Dec 2026."
+)
+
+# Sample IOCs seeded with the scenario (Phase 5), labelled as sample.
+# The SHA1 is the INVOICE_VIEWER.EXE hash recorded by the Amcache entry.
+SAMPLE_IOCS = [
+    {
+        "type": "ip",
+        "value": EXTERNAL_IP,
+        "label": "Sample IOC - external source IP (logon burst + RDP)",
+    },
+    {
+        # File-sharing domain from the browser-history storyline.
+        "type": "domain",
+        "value": "mega" + ".nz",
+        "label": "Sample IOC - file-sharing domain used for staging",
+    },
+    {
+        "type": "sha1",
+        "value": "7c4a8d09ca3762af61e59520943dc26494f8941b",
+        "label": "Sample IOC - INVOICE_VIEWER.EXE SHA1 (from Amcache)",
+    },
+]
 
 
 def _dt(hour: int, minute: int, day: int = 18) -> datetime:
@@ -419,9 +449,20 @@ def _jumplist_events() -> list[dict]:
 
 
 def load_sample_data(store: ArtifactStore, base_dir: Path = SAMPLE_DIR) -> dict:
-    """Generate (if needed) and ingest the sample set into *store*."""
+    """Generate (if needed) and ingest the sample set into its own case.
+
+    Creates/reuses the dedicated sample case and seeds the storyline
+    IOCs (idempotent: reloading never duplicates artifacts or IOCs).
+    """
     generate_sample_data(base_dir)
-    return ingest_path(store, base_dir)
+    case = store.get_or_create_case(SAMPLE_CASE_NAME, SAMPLE_CASE_DESCRIPTION)
+    result = ingest_path(store, base_dir, case_id=case["id"])
+    for ioc in SAMPLE_IOCS:
+        store.add_ioc(
+            ioc["value"], ioc_type=ioc["type"],
+            label=ioc["label"], case_id=case["id"],
+        )
+    return {**result, "case": store.get_case(case["id"])}
 
 
 def _recyclebin_events() -> list[dict]:

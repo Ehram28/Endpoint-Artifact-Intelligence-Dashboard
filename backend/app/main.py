@@ -2,6 +2,11 @@
 
 Run from backend/:
     uvicorn app.main:app --reload --port 8000
+
+Phase 5: every artifact query is scoped to a case (``case_id`` query
+parameter; omitted means the Default case). Cases and IOCs have their
+own CRUD endpoints; artifacts support analyst notes + bookmarks via
+PATCH.
 """
 
 from __future__ import annotations
@@ -11,24 +16,53 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
+from pydantic import BaseModel
 
-from .db import ArtifactStore
+from .db import ArtifactStore, CaseError
 from .export import records_to_csv, records_to_json
 from .ingest import ingest_file
+from .iocs import IocError, parse_ioc_import
 from .report import build_pdf_report
 from .sample import load_sample_data
 
 DEFAULT_DB = Path(__file__).resolve().parent.parent / "data" / "artifacts.db"
 
 
+class CaseCreate(BaseModel):
+    name: str
+    description: str = ""
+
+
+class CaseUpdate(BaseModel):
+    name: str | None = None
+    description: str | None = None
+
+
+class ArtifactUpdate(BaseModel):
+    note: str | None = None
+    bookmarked: bool | None = None
+
+
+class IocCreate(BaseModel):
+    value: str
+    type: str | None = None  # auto-detected when omitted
+    label: str = ""
+    case_id: int | None = None
+
+
+class IocImport(BaseModel):
+    content: str  # CSV, JSON, or one-per-line text
+    case_id: int | None = None
+
+
 def create_app(db_path: str | Path | None = None) -> FastAPI:
     app = FastAPI(
         title="Endpoint Artifact Intelligence Dashboard",
         description="DFIR artifact collection, normalisation and timeline API",
-        version="0.3.0",
+        version="0.5.0",
     )
     # Localhost frontend development (Next.js dashboard).
     app.add_middleware(
@@ -43,22 +77,68 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     )
     app.state.store = store
 
+    def resolve_case(case_id: int | None) -> int:
+        try:
+            return store.resolve_case_id(case_id)
+        except CaseError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
     @app.get("/health")
     def health() -> dict:
         return {"status": "ok", "service": "endpoint-artifact-intelligence-dashboard"}
 
+    # -- cases ------------------------------------------------------------
+
+    @app.get("/api/cases")
+    def list_cases() -> dict:
+        return {"items": store.list_cases(), "default_case_id": store.default_case_id}
+
+    @app.post("/api/cases", status_code=201)
+    def create_case(payload: CaseCreate) -> dict:
+        try:
+            return store.create_case(payload.name, payload.description)
+        except CaseError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.get("/api/cases/{case_id}")
+    def get_case(case_id: int) -> dict:
+        case = store.get_case(case_id)
+        if case is None:
+            raise HTTPException(status_code=404, detail=f"Case {case_id} does not exist")
+        return case
+
+    @app.patch("/api/cases/{case_id}")
+    def update_case(case_id: int, payload: CaseUpdate) -> dict:
+        try:
+            return store.update_case(case_id, payload.name, payload.description)
+        except CaseError as exc:
+            status = 404 if "does not exist" in str(exc) else 409
+            raise HTTPException(status_code=status, detail=str(exc)) from exc
+
+    @app.delete("/api/cases/{case_id}")
+    def delete_case(case_id: int) -> dict:
+        try:
+            return store.delete_case(case_id)
+        except CaseError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    # -- artifacts ----------------------------------------------------------
+
     @app.get("/api/stats")
-    def stats() -> dict:
-        return store.stats()
+    def stats(case_id: int | None = Query(default=None)) -> dict:
+        return store.stats(case_id=resolve_case(case_id))
 
     @app.get("/api/artifacts")
     def list_artifacts(
         type: str | None = Query(
             default=None,
-            description="prefetch|lnk|evtx|browser|jumplist|registry",
+            description="prefetch|lnk|evtx|browser|jumplist|registry|"
+            "recyclebin|shimcache|amcache|shellbags|mft|win_timeline",
         ),
         search: str | None = Query(default=None),
         flagged: bool = Query(default=False),
+        bookmarked: bool = Query(default=False),
+        case_id: int | None = Query(default=None),
         limit: int = Query(default=50, ge=1, le=500),
         offset: int = Query(default=0, ge=0),
     ) -> dict:
@@ -66,8 +146,10 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             source_type=type,
             search=search,
             flagged_only=flagged,
+            bookmarked_only=bookmarked,
             limit=limit,
             offset=offset,
+            case_id=resolve_case(case_id),
         )
         return {
             "total": total,
@@ -83,15 +165,29 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Artifact not found")
         return record.to_dict()
 
+    @app.patch("/api/artifacts/{artifact_id}")
+    def update_artifact(artifact_id: int, payload: ArtifactUpdate) -> dict:
+        record = store.update_artifact(
+            artifact_id, note=payload.note, bookmarked=payload.bookmarked
+        )
+        if record is None:
+            raise HTTPException(status_code=404, detail="Artifact not found")
+        return record.to_dict()
+
     @app.get("/api/timeline")
     def timeline(
         type: str | None = Query(default=None),
         start: str | None = Query(default=None, description="ISO-8601 lower bound"),
         end: str | None = Query(default=None, description="ISO-8601 upper bound"),
+        case_id: int | None = Query(default=None),
         limit: int = Query(default=500, ge=1, le=5000),
     ) -> dict:
         records = store.timeline(
-            source_type=type, start=start, end=end, limit=limit
+            source_type=type,
+            start=start,
+            end=end,
+            limit=limit,
+            case_id=resolve_case(case_id),
         )
         return {
             "total": len(records),
@@ -104,9 +200,15 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         type: str | None = Query(default=None),
         search: str | None = Query(default=None),
         flagged: bool = Query(default=False),
+        bookmarked: bool = Query(default=False),
+        case_id: int | None = Query(default=None),
     ) -> Response:
         records = store.export_artifacts(
-            source_type=type, search=search, flagged_only=flagged
+            source_type=type,
+            search=search,
+            flagged_only=flagged,
+            bookmarked_only=bookmarked,
+            case_id=resolve_case(case_id),
         )
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
         if format == "csv":
@@ -134,10 +236,16 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         )
 
     @app.get("/api/report")
-    def pdf_report() -> Response:
-        records = store.export_artifacts()
+    def pdf_report(case_id: int | None = Query(default=None)) -> Response:
+        resolved = resolve_case(case_id)
+        case = store.get_case(resolved)
+        records = store.export_artifacts(case_id=resolved)
         try:
-            pdf = build_pdf_report(records)
+            pdf = build_pdf_report(
+                records,
+                case_name=case["name"] if case else None,
+                iocs=store.list_iocs(resolved),
+            )
         except RuntimeError as exc:
             raise HTTPException(status_code=501, detail=str(exc)) from exc
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
@@ -151,8 +259,50 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             },
         )
 
+    # -- IOCs -----------------------------------------------------------------
+
+    @app.get("/api/iocs")
+    def list_iocs(case_id: int | None = Query(default=None)) -> dict:
+        resolved = resolve_case(case_id)
+        return {"case_id": resolved, "items": store.list_iocs(resolved)}
+
+    @app.post("/api/iocs", status_code=201)
+    def create_ioc(payload: IocCreate) -> dict:
+        resolved = resolve_case(payload.case_id)
+        try:
+            ioc, created = store.add_ioc(
+                payload.value,
+                ioc_type=payload.type,
+                label=payload.label,
+                case_id=resolved,
+            )
+        except IocError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {**ioc, "created": created}
+
+    @app.post("/api/iocs/import")
+    def import_iocs(payload: IocImport) -> dict:
+        resolved = resolve_case(payload.case_id)
+        try:
+            entries = parse_ioc_import(payload.content)
+        except IocError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return store.import_iocs(entries, case_id=resolved)
+
+    @app.delete("/api/iocs/{ioc_id}")
+    def delete_ioc(ioc_id: int) -> dict:
+        if not store.delete_ioc(ioc_id):
+            raise HTTPException(status_code=404, detail="IOC not found")
+        return {"deleted_ioc_id": ioc_id}
+
+    # -- ingest / sample --------------------------------------------------------
+
     @app.post("/api/ingest")
-    async def ingest_upload(file: UploadFile = File(...)) -> dict:
+    async def ingest_upload(
+        file: UploadFile = File(...),
+        case_id: int | None = Form(default=None),
+    ) -> dict:
+        resolved = resolve_case(case_id)
         suffix = Path(file.filename or "upload").suffix
         with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
             tmp.write(await file.read())
@@ -163,7 +313,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             if named_path != tmp_path:
                 tmp_path.rename(named_path)
                 tmp_path = named_path
-            result = ingest_file(store, tmp_path)
+            result = ingest_file(store, tmp_path, case_id=resolved)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         finally:
@@ -174,7 +324,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     @app.post("/api/sample-data")
     def sample_data() -> dict:
         result = load_sample_data(store)
-        return {**result, "stats": store.stats()}
+        return {**result, "stats": store.stats(case_id=result["case"]["id"])}
 
     return app
 

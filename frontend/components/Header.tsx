@@ -1,9 +1,12 @@
 "use client";
 
-/** Top bar: title, backend status, sample-data loader, evidence upload. */
+/**
+ * Top bar: title, case switcher (+ new/delete case), backend status,
+ * sample-data loader, evidence upload, PDF report.
+ */
 
 import { useRef, useState } from "react";
-import { API_BASE } from "@/lib/api";
+import { API_BASE, type CaseInfo } from "@/lib/api";
 
 export interface ActionResult {
   kind: "success" | "error";
@@ -13,6 +16,11 @@ export interface ActionResult {
 interface HeaderProps {
   online: boolean | null; // null = first check not finished yet
   busy: boolean;
+  cases: CaseInfo[];
+  caseId: number | null;
+  onCaseChange: (caseId: number) => void;
+  onCreateCase: (name: string, description: string) => Promise<boolean>;
+  onDeleteCase: () => Promise<void>;
   onLoadSample: () => void;
   onUpload: (files: FileList) => void;
   onDownloadReport: () => void;
@@ -22,6 +30,11 @@ interface HeaderProps {
 export default function Header({
   online,
   busy,
+  cases,
+  caseId,
+  onCaseChange,
+  onCreateCase,
+  onDeleteCase,
   onLoadSample,
   onUpload,
   onDownloadReport,
@@ -29,6 +42,31 @@ export default function Header({
 }: HeaderProps) {
   const fileInput = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
+  const [dialog, setDialog] = useState<"new" | "delete" | null>(null);
+  const [newName, setNewName] = useState("");
+  const [newDescription, setNewDescription] = useState("");
+  const [dialogBusy, setDialogBusy] = useState(false);
+
+  const activeCase = cases.find((c) => c.id === caseId) ?? null;
+
+  const submitNewCase = async () => {
+    if (!newName.trim()) return;
+    setDialogBusy(true);
+    const ok = await onCreateCase(newName.trim(), newDescription.trim());
+    setDialogBusy(false);
+    if (ok) {
+      setDialog(null);
+      setNewName("");
+      setNewDescription("");
+    }
+  };
+
+  const submitDeleteCase = async () => {
+    setDialogBusy(true);
+    await onDeleteCase();
+    setDialogBusy(false);
+    setDialog(null);
+  };
 
   return (
     <header className="border-b border-line bg-panel">
@@ -59,6 +97,44 @@ export default function Header({
         </div>
 
         <div className="ms-auto flex flex-wrap items-center gap-2.5">
+          {/* Case switcher */}
+          <label className="inline-flex items-center gap-2 text-sm text-muted">
+            <span className="font-mono text-[11px] tracking-wide text-faint uppercase">
+              Case
+            </span>
+            <select
+              value={caseId ?? ""}
+              disabled={online === false || cases.length === 0}
+              onChange={(e) => onCaseChange(Number(e.target.value))}
+              className="max-w-64 rounded border border-line bg-ink px-2 py-1.5 text-sm text-fg focus:border-accent/60 focus:outline-none disabled:opacity-40"
+              aria-label="Active case"
+            >
+              {cases.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} ({c.artifact_count})
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            onClick={() => setDialog("new")}
+            disabled={online === false}
+            className="rounded border border-line bg-panel2 px-2.5 py-1.5 text-sm font-medium text-fg transition-colors hover:border-accent/50 disabled:cursor-not-allowed disabled:opacity-40"
+            title="Create a new investigation case"
+          >
+            + New case
+          </button>
+          <button
+            type="button"
+            onClick={() => setDialog("delete")}
+            disabled={online === false || activeCase === null}
+            className="rounded border border-line bg-panel2 px-2.5 py-1.5 text-sm font-medium text-muted transition-colors hover:border-danger/50 hover:text-danger disabled:cursor-not-allowed disabled:opacity-40"
+            title="Delete the active case and all its artifacts"
+          >
+            Delete case
+          </button>
+
           <span
             className="inline-flex items-center gap-2 rounded border border-line bg-ink px-2.5 py-1.5 font-mono text-xs text-muted"
             title={`Backend: ${API_BASE}`}
@@ -108,7 +184,7 @@ export default function Header({
                 ? "border-accent bg-accent/15 text-accent"
                 : "border-line bg-panel2 text-fg hover:border-accent/50"
             }`}
-            title="Upload .pf, .lnk, .evtx, Chrome/Edge History, Jump Lists (*.automaticDestinations-ms), registry hives (NTUSER.DAT/SYSTEM/Amcache.hve), Recycle Bin $I files, $MFT, ActivitiesCache.db, or JSON imports"
+            title="Upload .pf, .lnk, .evtx, Chrome/Edge History, Jump Lists (*.automaticDestinations-ms), registry hives (NTUSER.DAT/SYSTEM/Amcache.hve), Recycle Bin $I files, $MFT, ActivitiesCache.db, or JSON imports — into the active case"
           >
             Upload evidence
           </button>
@@ -117,7 +193,7 @@ export default function Header({
             onClick={onDownloadReport}
             disabled={reportBusy || online === false}
             className="rounded border border-line bg-panel2 px-3 py-1.5 text-sm font-medium text-fg transition-colors hover:border-accent/50 disabled:cursor-not-allowed disabled:opacity-40"
-            title="Download a PDF investigation report (summary, flagged findings, timeline)"
+            title="Download a PDF investigation report for the active case"
           >
             {reportBusy ? "Building PDF…" : "PDF report"}
           </button>
@@ -135,6 +211,96 @@ export default function Header({
           />
         </div>
       </div>
+
+      {dialog && (
+        <div
+          className="fixed inset-0 z-50 flex items-start justify-center bg-black/70 p-4 sm:p-8"
+          onClick={() => setDialog(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label={dialog === "new" ? "New case" : "Delete case"}
+        >
+          <div
+            className="w-full max-w-md rounded-lg border border-line bg-panel shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {dialog === "new" ? (
+              <div className="px-5 py-4">
+                <h2 className="text-base font-semibold text-fg">
+                  New investigation case
+                </h2>
+                <label className="mt-4 block text-sm text-muted">
+                  Case name
+                  <input
+                    type="text"
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") void submitNewCase();
+                    }}
+                    placeholder="e.g. WS-FINANCE-07 — Dec 2026"
+                    autoFocus
+                    className="mt-1 w-full rounded border border-line bg-ink px-3 py-2 text-sm text-fg placeholder:text-faint focus:border-accent/60 focus:outline-none"
+                  />
+                </label>
+                <label className="mt-3 block text-sm text-muted">
+                  Description (optional)
+                  <textarea
+                    value={newDescription}
+                    onChange={(e) => setNewDescription(e.target.value)}
+                    rows={2}
+                    className="mt-1 w-full rounded border border-line bg-ink px-3 py-2 text-sm text-fg placeholder:text-faint focus:border-accent/60 focus:outline-none"
+                  />
+                </label>
+                <div className="mt-5 flex justify-end gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setDialog(null)}
+                    className="rounded border border-line bg-panel2 px-3.5 py-1.5 text-sm font-medium text-fg transition-colors hover:border-accent/50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void submitNewCase()}
+                    disabled={dialogBusy || !newName.trim()}
+                    className="rounded border border-accent-dim bg-accent-dim/30 px-3.5 py-1.5 text-sm font-medium text-accent transition-colors hover:bg-accent-dim/50 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    {dialogBusy ? "Creating…" : "Create case"}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="px-5 py-4">
+                <h2 className="text-base font-semibold text-fg">Delete case?</h2>
+                <p className="mt-2 text-sm text-muted">
+                  This permanently deletes{" "}
+                  <span className="font-medium text-fg">{activeCase?.name}</span>{" "}
+                  with its {activeCase?.artifact_count ?? 0} artifacts, IOCs,
+                  notes and bookmarks. This cannot be undone.
+                </p>
+                <div className="mt-5 flex justify-end gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setDialog(null)}
+                    className="rounded border border-line bg-panel2 px-3.5 py-1.5 text-sm font-medium text-fg transition-colors hover:border-accent/50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void submitDeleteCase()}
+                    disabled={dialogBusy}
+                    className="rounded border border-danger/50 bg-danger/10 px-3.5 py-1.5 text-sm font-medium text-danger transition-colors hover:bg-danger/20 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    {dialogBusy ? "Deleting…" : "Delete case"}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </header>
   );
 }

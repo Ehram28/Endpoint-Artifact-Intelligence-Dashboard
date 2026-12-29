@@ -1,35 +1,40 @@
 "use client";
 
-/** Artifact explorer: search + type filter + flagged toggle + pagination. */
+/** Artifact explorer: search, type/flagged/bookmarked filters, stars, export. */
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   SOURCE_TYPES,
   exportArtifacts,
   fetchArtifacts,
+  updateArtifact,
   type Artifact,
   type ArtifactPage,
 } from "@/lib/api";
 import { formatDateTime, typeLabel } from "@/lib/format";
-import { FlagBadge, TypeBadge } from "./ui";
+import { FlagBadge, IocBadge, StarButton, TechniqueChips, TypeBadge } from "./ui";
 import type { ActionResult } from "./Header";
 
 const PAGE_SIZE = 15;
 
 interface ExplorerProps {
+  caseId: number;
   refreshKey: number;
   flaggedOnly: boolean;
   onFlaggedOnlyChange: (value: boolean) => void;
   onSelect: (artifact: Artifact) => void;
   onNotice: (result: ActionResult) => void;
+  onChanged: () => void;
 }
 
 export default function Explorer({
+  caseId,
   refreshKey,
   flaggedOnly,
   onFlaggedOnlyChange,
   onSelect,
   onNotice,
+  onChanged,
 }: ExplorerProps) {
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -39,6 +44,7 @@ export default function Explorer({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState<"csv" | "json" | null>(null);
+  const [bookmarkedOnly, setBookmarkedOnly] = useState(false);
   const requestSeq = useRef(0);
 
   useEffect(() => {
@@ -48,7 +54,7 @@ export default function Explorer({
 
   useEffect(() => {
     setPage(0);
-  }, [debouncedSearch, type, flaggedOnly, refreshKey]);
+  }, [debouncedSearch, type, flaggedOnly, bookmarkedOnly, caseId, refreshKey]);
 
   const load = useCallback(async () => {
     const seq = ++requestSeq.current;
@@ -56,9 +62,11 @@ export default function Explorer({
     setError(null);
     try {
       const data = await fetchArtifacts({
+        caseId,
         type: type || undefined,
         search: debouncedSearch || undefined,
         flagged: flaggedOnly,
+        bookmarked: bookmarkedOnly,
         limit: PAGE_SIZE,
         offset: page * PAGE_SIZE,
       });
@@ -70,7 +78,7 @@ export default function Explorer({
     } finally {
       if (requestSeq.current === seq) setLoading(false);
     }
-  }, [type, debouncedSearch, flaggedOnly, page]);
+  }, [caseId, type, debouncedSearch, flaggedOnly, bookmarkedOnly, page]);
 
   useEffect(() => {
     void load();
@@ -86,9 +94,11 @@ export default function Explorer({
       setExporting(format);
       try {
         await exportArtifacts(format, {
+          caseId,
           type: type || undefined,
           search: debouncedSearch || undefined,
           flagged: flaggedOnly,
+          bookmarked: bookmarkedOnly,
         });
         onNotice({
           kind: "success",
@@ -103,9 +113,38 @@ export default function Explorer({
         setExporting(null);
       }
     },
-    [type, debouncedSearch, flaggedOnly, total, onNotice],
+    [caseId, type, debouncedSearch, flaggedOnly, bookmarkedOnly, total, onNotice],
   );
 
+
+  const handleToggleBookmark = useCallback(
+    async (item: Artifact) => {
+      if (item.id == null) return;
+      try {
+        const updated = await updateArtifact(item.id, {
+          bookmarked: !item.bookmarked,
+        });
+        setResult((prev) =>
+          prev
+            ? {
+                ...prev,
+                items: prev.items.map((i) =>
+                  i.id === updated.id ? updated : i,
+                ),
+              }
+            : prev,
+        );
+        onChanged();
+        if (bookmarkedOnly && !updated.bookmarked) void load();
+      } catch (e) {
+        onNotice({
+          kind: "error",
+          text: `Could not update bookmark: ${e instanceof Error ? e.message : "unknown error"}`,
+        });
+      }
+    },
+    [bookmarkedOnly, load, onChanged, onNotice],
+  );
 
   return (
     <div>
@@ -160,6 +199,16 @@ export default function Explorer({
           Flagged only
         </label>
 
+        <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-muted select-none">
+          <input
+            type="checkbox"
+            checked={bookmarkedOnly}
+            onChange={(e) => setBookmarkedOnly(e.target.checked)}
+            className="h-4 w-4 accent-amber-400"
+          />
+          Bookmarked only
+        </label>
+
         <div className="ms-auto flex items-center gap-1.5">
           <span className="font-mono text-[11px] tracking-wide text-faint uppercase">
             Export
@@ -193,6 +242,7 @@ export default function Explorer({
                   <th className="px-4 py-2.5 font-medium">Source</th>
                   <th className="px-4 py-2.5 font-medium">Artifact</th>
                   <th className="px-4 py-2.5 font-medium">Status</th>
+                  <th className="px-2 py-2.5 font-medium" aria-label="Bookmark" />
                 </tr>
               </thead>
               <tbody className={loading ? "opacity-50" : ""}>
@@ -218,25 +268,43 @@ export default function Explorer({
                         </span>
                       )}
                     </td>
-                    <td className="px-4 py-2.5 whitespace-nowrap">
-                      {item.flagged ? (
-                        <FlagBadge count={item.flag_reasons.length} />
-                      ) : (
-                        <span className="font-mono text-[11px] text-faint">—</span>
-                      )}
+                    <td className="px-4 py-2.5">
+                      <span className="flex flex-wrap items-center gap-1.5">
+                        {item.flagged ? (
+                          <FlagBadge count={item.flag_reasons.length} />
+                        ) : (
+                          <span className="font-mono text-[11px] text-faint">—</span>
+                        )}
+                        <IocBadge artifact={item} />
+                        <TechniqueChips artifact={item} />
+                        {item.note && (
+                          <span
+                            title={item.note}
+                            className="inline-flex shrink-0 items-center rounded border border-line bg-panel2 px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted"
+                          >
+                            NOTE
+                          </span>
+                        )}
+                      </span>
+                    </td>
+                    <td className="px-2 py-2.5">
+                      <StarButton
+                        bookmarked={item.bookmarked}
+                        onToggle={() => void handleToggleBookmark(item)}
+                      />
                     </td>
                   </tr>
                 ))}
                 {result !== null && result.items.length === 0 && (
                   <tr>
-                    <td colSpan={4} className="px-4 py-10 text-center text-muted">
+                    <td colSpan={5} className="px-4 py-10 text-center text-muted">
                       No artifacts match these filters.
                     </td>
                   </tr>
                 )}
                 {result === null && (
                   <tr>
-                    <td colSpan={4} className="px-4 py-10 text-center font-mono text-muted">
+                    <td colSpan={5} className="px-4 py-10 text-center font-mono text-muted">
                       Loading artifacts…
                     </td>
                   </tr>

@@ -1,6 +1,6 @@
 "use client";
 
-/** Small shared UI pieces: type badge, flag marker, detail field renderer. */
+/** Small shared UI pieces: badges, ATT&CK chips, IOC marker, star, fields. */
 
 import type { Artifact } from "@/lib/api";
 import { humaniseKey, typeLabel, typeStyle } from "@/lib/format";
@@ -42,6 +42,90 @@ export function FlagBadge({ count }: { count?: number }) {
       <FlagIcon className="h-3 w-3" />
       FLAGGED{count && count > 1 ? ` ×${count}` : ""}
     </span>
+  );
+}
+
+/** MITRE ATT&CK technique chips for a flagged artifact. */
+export function TechniqueChips({ artifact }: { artifact: Artifact }) {
+  if (artifact.attack_techniques.length === 0) return null;
+  return (
+    <span className="inline-flex flex-wrap gap-1">
+      {artifact.attack_techniques.map((technique) => (
+        <span
+          key={technique.id}
+          title={`${technique.name} (${technique.tactic})`}
+          className="inline-flex shrink-0 items-center rounded border border-accent-dim bg-accent-dim/20 px-1.5 py-0.5 font-mono text-[11px] leading-none text-accent"
+        >
+          {technique.id}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/** Badge shown when an artifact matches one or more case IOCs. */
+export function IocBadge({ artifact }: { artifact: Artifact }) {
+  if (artifact.ioc_matches.length === 0) return null;
+  const title = artifact.ioc_matches
+    .map((m) => `${m.type}: ${m.value}${m.label ? ` — ${m.label}` : ""}`)
+    .join("\n");
+  return (
+    <span
+      title={title}
+      className="inline-flex shrink-0 items-center gap-1 rounded border border-warn/50 bg-warn/10 px-1.5 py-0.5 font-mono text-[11px] leading-none text-warn"
+    >
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        className="h-3 w-3"
+        aria-hidden
+      >
+        <circle cx="12" cy="12" r="9" />
+        <circle cx="12" cy="12" r="5" />
+        <circle cx="12" cy="12" r="1" fill="currentColor" />
+      </svg>
+      IOC{artifact.ioc_matches.length > 1 ? ` ×${artifact.ioc_matches.length}` : ""}
+    </span>
+  );
+}
+
+/** Bookmark star toggle. */
+export function StarButton({
+  bookmarked,
+  onToggle,
+}: {
+  bookmarked: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={bookmarked}
+      aria-label={bookmarked ? "Remove bookmark" : "Bookmark artifact"}
+      title={bookmarked ? "Bookmarked — click to remove" : "Bookmark artifact"}
+      onClick={(e) => {
+        e.stopPropagation();
+        onToggle();
+      }}
+      className={`shrink-0 rounded p-1 transition-colors ${
+        bookmarked ? "text-warn" : "text-faint hover:text-warn"
+      }`}
+    >
+      <svg
+        viewBox="0 0 24 24"
+        fill={bookmarked ? "currentColor" : "none"}
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+        className="h-4 w-4"
+        aria-hidden
+      >
+        <path d="M12 3.6l2.5 5.2 5.7.7-4.2 4 1.1 5.6L12 16.4l-5.1 2.7L8 13.5l-4.2-4 5.7-.7L12 3.6Z" />
+      </svg>
+    </button>
   );
 }
 

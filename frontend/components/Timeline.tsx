@@ -3,7 +3,7 @@
 /** Chronological timeline, grouped by date then hour (UTC). */
 
 import { useEffect, useMemo, useState } from "react";
-import { fetchTimeline, type Artifact } from "@/lib/api";
+import { fetchTimeline, updateArtifact, type Artifact } from "@/lib/api";
 import {
   dateKey,
   formatDate,
@@ -12,11 +12,21 @@ import {
   hourLabel,
   typeStyle,
 } from "@/lib/format";
-import { DetailFields, FlagBadge, FlagReasons, TypeBadge } from "./ui";
+import {
+  DetailFields,
+  FlagBadge,
+  FlagReasons,
+  IocBadge,
+  StarButton,
+  TechniqueChips,
+  TypeBadge,
+} from "./ui";
 
 interface TimelineProps {
+  caseId: number;
   refreshKey: number;
   onSelect: (artifact: Artifact) => void;
+  onChanged: () => void;
 }
 
 interface HourGroup {
@@ -54,7 +64,7 @@ function groupTimeline(items: Artifact[]): DateGroup[] {
   }));
 }
 
-export default function Timeline({ refreshKey, onSelect }: TimelineProps) {
+export default function Timeline({ caseId, refreshKey, onSelect, onChanged }: TimelineProps) {
   const [items, setItems] = useState<Artifact[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<number | null>(null);
@@ -63,7 +73,7 @@ export default function Timeline({ refreshKey, onSelect }: TimelineProps) {
   useEffect(() => {
     let cancelled = false;
     setError(null);
-    fetchTimeline()
+    fetchTimeline(caseId)
       .then((result) => {
         if (!cancelled) setItems(result.items);
       })
@@ -73,7 +83,7 @@ export default function Timeline({ refreshKey, onSelect }: TimelineProps) {
     return () => {
       cancelled = true;
     };
-  }, [refreshKey]);
+  }, [caseId, refreshKey]);
 
   const visible = useMemo(
     () => (items ?? []).filter((i) => !flaggedOnly || i.flagged),
@@ -81,6 +91,21 @@ export default function Timeline({ refreshKey, onSelect }: TimelineProps) {
   );
   const groups = useMemo(() => groupTimeline(visible), [visible]);
   const flaggedCount = (items ?? []).filter((i) => i.flagged).length;
+
+  const handleToggleBookmark = async (item: Artifact) => {
+    if (item.id == null) return;
+    try {
+      const updated = await updateArtifact(item.id, {
+        bookmarked: !item.bookmarked,
+      });
+      setItems((prev) =>
+        prev ? prev.map((i) => (i.id === updated.id ? updated : i)) : prev,
+      );
+      onChanged();
+    } catch {
+      /* bookmark toggle failures leave the timeline unchanged */
+    }
+  };
 
   if (error) {
     return (
@@ -152,12 +177,19 @@ export default function Timeline({ refreshKey, onSelect }: TimelineProps) {
                               : "border-line"
                           }`}
                         >
-                          <button
-                            type="button"
+                          <div
+                            role="button"
+                            tabIndex={0}
                             onClick={() =>
                               setExpanded(isOpen ? null : item.id)
                             }
-                            className="block w-full px-3.5 py-2.5 text-left"
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                setExpanded(isOpen ? null : item.id);
+                              }
+                            }}
+                            className="block w-full cursor-pointer px-3.5 py-2.5 text-left"
                             aria-expanded={isOpen}
                           >
                             <span className="flex flex-wrap items-center gap-2">
@@ -168,15 +200,25 @@ export default function Timeline({ refreshKey, onSelect }: TimelineProps) {
                               {item.flagged && (
                                 <FlagBadge count={item.flag_reasons.length} />
                               )}
-                              <span className="ms-auto font-mono text-xs text-faint">
-                                {isOpen ? "▾" : "▸"}
+                              <IocBadge artifact={item} />
+                              <TechniqueChips artifact={item} />
+                              <span className="ms-auto flex items-center gap-1">
+                                <StarButton
+                                  bookmarked={item.bookmarked}
+                                  onToggle={() =>
+                                    void handleToggleBookmark(item)
+                                  }
+                                />
+                                <span className="font-mono text-xs text-faint">
+                                  {isOpen ? "▾" : "▸"}
+                                </span>
                               </span>
                             </span>
                             <span className="mt-1 block text-sm font-medium break-words text-fg">
                               {item.title}
                             </span>
                             <FlagReasons artifact={item} />
-                          </button>
+                          </div>
                           {isOpen && (
                             <div className="border-t border-line/60 px-3.5 py-2">
                               <DetailFields details={item.details} />

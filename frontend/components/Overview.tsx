@@ -1,6 +1,9 @@
 "use client";
 
-/** Overview: headline stats + per-source counts with CSS bars. */
+/**
+ * Overview: headline stats, per-source counts with CSS bars, flagged
+ * highlights, and MITRE ATT&CK techniques observed in the case.
+ */
 
 import { useEffect, useState } from "react";
 import {
@@ -15,10 +18,17 @@ import {
   typeLabel,
   typeStyle,
 } from "@/lib/format";
-import { FlagBadge, FlagReasons, TypeBadge } from "./ui";
+import {
+  FlagBadge,
+  FlagReasons,
+  IocBadge,
+  TechniqueChips,
+  TypeBadge,
+} from "./ui";
 
 interface OverviewProps {
   stats: Stats;
+  caseId: number;
   refreshKey: number;
   onSelect: (artifact: Artifact) => void;
   onExploreFlagged: () => void;
@@ -26,6 +36,7 @@ interface OverviewProps {
 
 export default function Overview({
   stats,
+  caseId,
   refreshKey,
   onSelect,
   onExploreFlagged,
@@ -34,7 +45,7 @@ export default function Overview({
 
   useEffect(() => {
     let cancelled = false;
-    fetchArtifacts({ flagged: true, limit: 500 })
+    fetchArtifacts({ caseId, flagged: true, limit: 500 })
       .then((page) => {
         if (!cancelled) setFlaggedItems(page.items);
       })
@@ -44,7 +55,7 @@ export default function Overview({
     return () => {
       cancelled = true;
     };
-  }, [refreshKey]);
+  }, [caseId, refreshKey]);
 
   const maxCount = Math.max(
     1,
@@ -63,7 +74,7 @@ export default function Overview({
   return (
     <div className="space-y-5">
       {/* Headline stat cards */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6">
         <div className="rounded-lg border border-line bg-panel px-4 py-3">
           <p className="font-mono text-[11px] tracking-wider text-faint uppercase">
             Total artifacts
@@ -71,7 +82,7 @@ export default function Overview({
           <p className="mt-1 font-mono text-3xl font-semibold text-fg">
             {stats.total}
           </p>
-          <p className="mt-0.5 text-xs text-muted">across all sources</p>
+          <p className="mt-0.5 text-xs text-muted">in this case</p>
         </div>
         <div className="rounded-lg border border-danger/30 bg-panel px-4 py-3">
           <p className="font-mono text-[11px] tracking-wider text-faint uppercase">
@@ -83,6 +94,26 @@ export default function Overview({
           <p className="mt-0.5 text-xs text-muted">
             {flaggedPct}% of artifacts need review
           </p>
+        </div>
+        <div className="rounded-lg border border-warn/30 bg-panel px-4 py-3">
+          <p className="font-mono text-[11px] tracking-wider text-faint uppercase">
+            IOC matches
+          </p>
+          <p className="mt-1 font-mono text-3xl font-semibold text-warn">
+            {stats.ioc_matched_artifacts}
+          </p>
+          <p className="mt-0.5 text-xs text-muted">
+            artifacts matching case IOCs
+          </p>
+        </div>
+        <div className="rounded-lg border border-line bg-panel px-4 py-3">
+          <p className="font-mono text-[11px] tracking-wider text-faint uppercase">
+            Bookmarked
+          </p>
+          <p className="mt-1 font-mono text-3xl font-semibold text-fg">
+            {stats.bookmarked}
+          </p>
+          <p className="mt-0.5 text-xs text-muted">analyst-starred artifacts</p>
         </div>
         <div className="rounded-lg border border-line bg-panel px-4 py-3">
           <p className="font-mono text-[11px] tracking-wider text-faint uppercase">
@@ -145,7 +176,8 @@ export default function Overview({
             Flag rules: execution or shortcuts under Temp / Downloads /
             AppData, removable-media targets, failed-logon bursts,
             file-sharing visits, deleted executables/archives, unsigned
-            binaries, and $MFT timestomping. Every flag carries its reason.
+            binaries, and $MFT timestomping — plus IOC matches. Every flag
+            carries its reason and ATT&amp;CK technique.
           </p>
         </section>
 
@@ -185,6 +217,8 @@ export default function Overview({
                     >
                       <span className="flex flex-wrap items-center gap-2">
                         <TypeBadge type={item.source_type} />
+                        <IocBadge artifact={item} />
+                        <TechniqueChips artifact={item} />
                         <span className="font-mono text-xs text-muted">
                           {formatDateTime(item.timestamp)}
                         </span>
@@ -206,6 +240,43 @@ export default function Overview({
           )}
         </section>
       </div>
+
+      {/* MITRE ATT&CK techniques observed */}
+      <section className="rounded-lg border border-line bg-panel px-5 py-4">
+        <h2 className="text-sm font-semibold tracking-wide text-fg uppercase">
+          MITRE ATT&amp;CK techniques observed
+        </h2>
+        {stats.attack_techniques.length === 0 ? (
+          <p className="mt-3 text-sm text-muted">
+            No techniques mapped yet — they appear when flag rules fire on
+            ingested evidence.
+          </p>
+        ) : (
+          <ul className="mt-3 grid gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
+            {stats.attack_techniques.map((technique) => (
+              <li
+                key={technique.id}
+                className="rounded border border-line bg-ink/60 px-3.5 py-2.5"
+              >
+                <span className="flex items-baseline justify-between gap-2">
+                  <span className="font-mono text-sm font-semibold text-accent">
+                    {technique.id}
+                  </span>
+                  <span className="font-mono text-xs text-muted">
+                    ×{technique.count}
+                  </span>
+                </span>
+                <span className="mt-0.5 block text-[13px] leading-snug text-fg">
+                  {technique.name}
+                </span>
+                <span className="mt-0.5 block font-mono text-[11px] tracking-wide text-faint uppercase">
+                  {technique.tactic}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     </div>
   );
 }

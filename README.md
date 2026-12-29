@@ -11,7 +11,9 @@ Python core engine, Phase 2 the Next.js dashboard in `frontend/`, and
 Phase 3 adds Jump List + Registry parsers, MAM/Xpress Prefetch
 decompression, and CSV/JSON/PDF report export. Phase 4 adds Recycle
 Bin, ShimCache, Amcache, ShellBags, $MFT and Windows Timeline
-parsers — twelve artifact sources in one timeline.
+parsers — twelve artifact sources in one timeline. Phase 5 adds the
+investigator workflow: multi-case management, analyst notes and
+bookmarks, IOC matching, and MITRE ATT&CK technique mapping.
 
 ## Screenshots
 
@@ -19,7 +21,9 @@ parsers — twelve artifact sources in one timeline.
 
 ![Timeline — chronological, colour-coded by source](docs/screenshots/timeline.png)
 
-![Artifact Explorer — search, filters and CSV/JSON export](docs/screenshots/explorer.png)
+![Artifact Explorer — search, filters, bookmarks and CSV/JSON export](docs/screenshots/explorer.png)
+
+![IOCs — case indicators with match counts, add/import panel](docs/screenshots/iocs.png)
 
 ## What it does
 
@@ -73,6 +77,45 @@ duplicate-safe ingest (re-ingesting the same file never duplicates rows).
   deleted executables still present in the $MFT
 - **Windows Timeline file-opens** of archives/executables from
   Temp/AppData/Downloads
+- **IOC matches** (Phase 5): artifacts matching a case indicator get a
+  distinct `IOC match: ...` flag reason
+
+### Investigator workflow (Phase 5)
+
+- **Cases** — artifacts, IOCs, notes and bookmarks are scoped to a
+  case. Switch/create/delete cases from the dashboard header; every
+  API query takes a `case_id` (omitted = the Default case). The same
+  evidence can be ingested into two cases independently (dedupe is
+  per-case). A Phase 4 database migrates in place on first open:
+  existing artifacts move into the Default case.
+- **Analyst notes + bookmarks** — star any artifact (Explorer /
+  Timeline / detail modal) and attach a free-text note in the detail
+  modal. Bookmarked-only filter in the Explorer; notes are searchable
+  and included in CSV/JSON export and the PDF report.
+- **IOC matching** — per-case indicators (`sha1`, `md5`, `ip`,
+  `domain`, `filename`) with labels. Add one at a time (type
+  auto-detected) or bulk-import CSV (`type,value,label`), JSON, or
+  one-per-line text. Matching runs at ingest and retroactively when
+  an IOC is added — against Amcache SHA1s, browser domains/URL hosts
+  (subdomains match a parent-domain IOC), event-log source IPs, and
+  file names/paths. Removing an IOC un-flags artifacts it alone had
+  flagged.
+- **MITRE ATT&CK mapping** — every flag reason carries its technique
+  tag (e.g. `[T1110.001]`), shown as chips in the dashboard, listed
+  per artifact in exports, and summarised on the Overview and in the
+  PDF report. IOC-match reasons are deliberately untagged: an
+  indicator match is correlation, not observed behaviour.
+
+| Flag rule | ATT&CK technique | Tactic |
+|---|---|---|
+| Failed-logon burst | T1110.001 Brute Force: Password Guessing | Credential Access |
+| Run-key autostart into user-writable path | T1547.001 Registry Run Keys / Startup Folder | Persistence |
+| $MFT timestomping | T1070.006 Indicator Removal: Timestomp | Defense Evasion |
+| Deleted executable/archive (Recycle Bin, $MFT) | T1070.004 Indicator Removal: File Deletion | Defense Evasion |
+| USB mass-storage / removable-media activity | T1052.001 Exfiltration Over USB | Exfiltration |
+| File-sharing/paste site visits | T1567.002 Exfiltration to Cloud Storage | Exfiltration |
+| Execution/presence in Temp/AppData/Downloads | T1204.002 User Execution: Malicious File | Execution |
+| Amcache binary with no publisher | T1036 Masquerading | Defense Evasion |
 
 ## Architecture
 
@@ -112,9 +155,10 @@ Then explore:
 
 ```bash
 curl http://localhost:8000/health
-curl http://localhost:8000/api/stats
-curl "http://localhost:8000/api/artifacts?flagged=true"
-curl "http://localhost:8000/api/timeline?type=evtx"
+curl http://localhost:8000/api/cases
+curl "http://localhost:8000/api/stats?case_id=2"
+curl "http://localhost:8000/api/artifacts?flagged=true&case_id=2"
+curl "http://localhost:8000/api/timeline?type=evtx&case_id=2"
 ```
 
 Interactive API docs are at <http://localhost:8000/docs>.
@@ -131,21 +175,27 @@ npm run dev        # development, http://localhost:3000
 npm run build && npm start
 ```
 
-Open <http://localhost:3000>. The header shows live backend status;
-**Load sample data** fills the store with the sample scenario,
+Open <http://localhost:3000>. The header shows live backend status
+and the **case switcher** (create/delete cases there too);
+**Load sample data** fills the dedicated sample case with the sample
+scenario and seeds its IOCs,
 **Upload evidence** ingests `.pf` / `.lnk` / `.evtx` / `History` /
 Jump List / registry hive / `$I` / `$MFT` / `ActivitiesCache.db` /
-JSON files (click or drag-and-drop), and
-**PDF report** downloads a formatted investigation report (executive
-summary, flagged findings with reasons, chronological timeline,
-inventory by source). Views: **Overview** (totals, flagged count,
-per-source bars, flagged highlights), **Timeline** (chronological,
-grouped by date/hour, colour-coded by source, expandable detail), and
-**Artifact Explorer** (search, source filter, flagged-only toggle,
-pagination, full-record modal, and **CSV/JSON export** buttons that
-respect the current filters). If the backend is stopped, the page
-shows a "Backend offline" state and reconnects automatically; an empty
-store shows a guided empty state.
+JSON files into the active case (click or drag-and-drop), and
+**PDF report** downloads a formatted investigation report for the
+active case (executive summary, flagged findings with reasons,
+ATT&CK summary, IOC matches, analyst notes, chronological timeline,
+inventory by source). Views: **Overview** (totals, flagged/IOC/
+bookmarked counts, per-source bars, flagged highlights, ATT&CK
+techniques observed), **Timeline** (chronological, grouped by
+date/hour, colour-coded by source, expandable detail, bookmark
+stars), **Artifact Explorer** (search, source filter, flagged-only
+and bookmarked-only toggles, pagination, full-record modal with
+analyst-note editor, and **CSV/JSON export** buttons that respect
+the current filters), and **IOCs** (case indicators with match
+counts, add/import/delete). If the backend is stopped, the page
+shows a "Backend offline" state and reconnects automatically; an
+empty case shows a guided empty state.
 
 The API base URL defaults to `http://localhost:8000` and can be changed
 with `NEXT_PUBLIC_API_URL` (see `frontend/.env.example`).
@@ -164,17 +214,23 @@ browsed in Explorer (ShellBags), a staged archive created, opened
 a Run-key persistence entry planted in AppData whose binary carries a
 backdated $MFT creation time (timestomping), and the archive's local
 copy deleted to the Recycle Bin before logoff.
-Loading it produces **40 artifacts, 20 of them flagged**.
+Loading it produces **40 artifacts, 23 of them flagged** — 20 by the
+flag rules, plus 3 more (successful RDP logon, special-privilege
+logon, logoff) matched by the seeded attacker-IP IOC. The sample
+case also seeds a file-sharing-domain IOC and the dropper's Amcache
+SHA1 IOC (9 IOC-matched artifacts in total).
 
 ### Ingesting real evidence
 
 ```bash
 # Single file (type auto-detected) or a whole directory tree
 python -m app.cli ingest /path/to/evidence/
-python -m app.cli ingest /path/to/Security.evtx
+python -m app.cli ingest /path/to/Security.evtx --case "WS-FINANCE-07"
+python -m app.cli cases
+python -m app.cli stats --case "WS-FINANCE-07"
 
-# Or upload through the API
-curl -X POST http://localhost:8000/api/ingest -F "file=@INVOICE_VIEWER.EXE-9C8D7E6F.pf"
+# Or upload through the API (case_id form field optional)
+curl -X POST http://localhost:8000/api/ingest -F "file=@INVOICE_VIEWER.EXE-9C8D7E6F.pf" -F "case_id=2"
 ```
 
 The database defaults to `backend/data/artifacts.db`
@@ -182,17 +238,27 @@ The database defaults to `backend/data/artifacts.db`
 
 ## API reference
 
+All artifact endpoints accept `case_id` (omitted = Default case).
+
 | Endpoint | Description |
 |---|---|
 | `GET /health` | Service health check |
-| `GET /api/stats` | Totals, counts by type, flagged count, earliest/latest timestamps |
-| `GET /api/artifacts` | List with filters: `type`, `search`, `flagged`, `limit`, `offset` |
-| `GET /api/artifacts/{id}` | Single artifact |
+| `GET /api/cases` | List cases with artifact/flagged counts |
+| `POST /api/cases` | Create a case (`{name, description}`) |
+| `GET/PATCH/DELETE /api/cases/{id}` | Read, rename/redescribe, or delete a case (with its artifacts + IOCs) |
+| `GET /api/stats` | Totals, counts by type, flagged/bookmarked/IOC-matched counts, ATT&CK summary, earliest/latest |
+| `GET /api/artifacts` | List with filters: `type`, `search`, `flagged`, `bookmarked`, `limit`, `offset` |
+| `GET /api/artifacts/{id}` | Single artifact (incl. note, bookmark, IOC matches, ATT&CK techniques) |
+| `PATCH /api/artifacts/{id}` | Set analyst `note` and/or `bookmarked` |
 | `GET /api/timeline` | Chronological list; optional `type`, `start`, `end` (ISO-8601) |
-| `GET /api/export?format=csv\|json` | Download artifacts (same `type`/`search`/`flagged` filters as `/api/artifacts`, chronological) |
-| `GET /api/report` | PDF investigation report: summary, flagged findings, timeline, inventory |
-| `POST /api/ingest` | Multipart file upload, auto-detected and parsed |
-| `POST /api/sample-data` | Generate + load the sample scenario |
+| `GET /api/export?format=csv\|json` | Download artifacts (same filters as `/api/artifacts`, chronological; includes notes, bookmarks, IOC matches, ATT&CK) |
+| `GET /api/report` | PDF investigation report: summary, flagged findings, ATT&CK summary, IOCs, analyst notes, timeline, inventory |
+| `GET /api/iocs` | List case IOCs with match counts |
+| `POST /api/iocs` | Add an IOC (`{value, type?, label?, case_id?}`; type auto-detected, matched retroactively) |
+| `POST /api/iocs/import` | Bulk import (`{content, case_id?}` — CSV, JSON, or one-per-line text) |
+| `DELETE /api/iocs/{id}` | Remove an IOC and its matches (flags recompute) |
+| `POST /api/ingest` | Multipart file upload (`file`, optional `case_id`), auto-detected and parsed |
+| `POST /api/sample-data` | Generate + load the sample scenario into its case, seed sample IOCs |
 
 ### JSON import formats
 
@@ -235,9 +301,11 @@ endpoint-artifact-intelligence-dashboard/
 │   │   ├── main.py          # FastAPI application + routes
 │   │   ├── cli.py           # python -m app.cli ingest|sample|stats
 │   │   ├── models.py        # unified ArtifactRecord model
-│   │   ├── db.py            # SQLite store (dedupe, stats, timeline)
+│   │   ├── db.py            # SQLite store (cases, dedupe, IOCs, stats)
 │   │   ├── ingest.py        # file/directory ingest service
 │   │   ├── flags.py         # cross-record flag rules (logon bursts)
+│   │   ├── attack.py        # MITRE ATT&CK mapping for flag rules
+│   │   ├── iocs.py          # IOC types, import parsing, matching
 │   │   ├── export.py        # CSV / JSON export
 │   │   ├── report.py        # PDF investigation report (reportlab)
 │   │   ├── common.py        # FILETIME / Chrome-time conversion, path checks
@@ -282,12 +350,15 @@ cd backend
 python -m pytest tests/ -q
 ```
 
-72 tests cover each parser against generated fixtures with known ground
+88 tests cover each parser against generated fixtures with known ground
 truth (including a hand-built OLE compound file for Jump Lists,
 synthetic registry hives, MAM/Xpress round-trips, byte-built $I /
 ShimCache / $MFT fixtures with USA fixup, shell-item BagMRU trees, and
 an ActivitiesCache.db with a live WAL), the flag rules, ingest
-de-duplication, CSV/JSON/PDF export, and every API endpoint.
+de-duplication, CSV/JSON/PDF export, every API endpoint, and the
+Phase 5 workflow: case CRUD + isolation, Phase 4 database migration,
+notes/bookmarks, the IOC lifecycle (retroactive + ingest-time
+matching, import formats, removal recompute), and ATT&CK mapping.
 
 ## Roadmap
 
@@ -306,9 +377,16 @@ de-duplication, CSV/JSON/PDF export, and every API endpoint.
   $MFT (with timestomping detection), and Windows Timeline
   (ActivitiesCache.db) parsers; combined hive dispatch; dashboard
   colours/filters for all twelve source types; extended sample
-  scenario (40 artifacts, 20 flagged).
-- **Phase 5 — Ideas:** USN journal, Firefox history, Sigma-style rule
-  packs, IOC matching, multi-host case management, live demo hosting.
+  scenario (40 artifacts).
+- **Phase 5 — Investigator workflow (done):** case management
+  (switcher, create/delete, per-case dedupe, Phase 4 DB migration),
+  analyst notes + bookmarks, IOC matching (add/import/delete,
+  retroactive + ingest-time, distinct flag reason), and MITRE
+  ATT&CK mapping for every flag rule (chips, Overview summary, PDF
+  table). Sample scenario now 40 artifacts, 23 flagged with seeded
+  IOCs.
+- **Phase 6 — Ideas:** USN journal, Firefox history, Sigma-style rule
+  packs, multi-host correlation across cases, live demo hosting.
 
 ## Limitations
 
@@ -342,3 +420,13 @@ de-duplication, CSV/JSON/PDF export, and every API endpoint.
   (hand-built blobs, synthetic hives read back through
   python-registry), not yet against evidence files from a real
   Windows installation.
+- IOC matching is value-based (hash/IP/domain/filename) over the
+  normalised record — it does not do fuzzy matching, CIDR ranges, or
+  URL-path indicators. Filename IOCs match basenames and path
+  suffixes; domain IOCs match subdomains.
+- ATT&CK mapping is one technique per flag rule (the primary
+  behaviour); a finding can still represent several techniques in a
+  real intrusion chain.
+- Cases are single-user: no authentication, roles, or audit trail —
+  the dashboard is a local investigator tool, not a multi-analyst
+  platform.

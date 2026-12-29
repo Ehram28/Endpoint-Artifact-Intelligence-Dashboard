@@ -17,9 +17,10 @@ def test_sample_data_then_stats(client):
     body = response.json()
     assert body["inserted"] == 40
     assert body["stats"]["total"] == 40
-    assert body["stats"]["flagged"] == 20
+    assert body["stats"]["flagged"] == 23  # + 3 IOC-only matches
 
-    stats = client.get("/api/stats").json()
+    case_id = body["case"]["id"]
+    stats = client.get("/api/stats", params={"case_id": case_id}).json()
     assert stats["by_type"] == {
         "browser": 5, "evtx": 9, "lnk": 3, "prefetch": 3,
         "registry": 5, "jumplist": 2, "recyclebin": 2, "shimcache": 2,
@@ -33,29 +34,31 @@ def test_sample_data_then_stats(client):
 
 
 def test_artifacts_filters_and_pagination(client):
-    client.post("/api/sample-data")
+    case_id = client.post("/api/sample-data").json()["case"]["id"]
 
-    all_items = client.get("/api/artifacts").json()
+    all_items = client.get("/api/artifacts", params={"case_id": case_id}).json()
     assert all_items["total"] == 40
 
-    prefetch = client.get("/api/artifacts", params={"type": "prefetch"}).json()
+    prefetch = client.get("/api/artifacts", params={"type": "prefetch", "case_id": case_id}).json()
     assert prefetch["total"] == 3
     assert all(i["source_type"] == "prefetch" for i in prefetch["items"])
 
-    flagged = client.get("/api/artifacts", params={"flagged": True}).json()
-    assert flagged["total"] == 20
+    flagged = client.get("/api/artifacts", params={"flagged": True, "case_id": case_id}).json()
+    assert flagged["total"] == 23
     assert all(i["flagged"] and i["flag_reasons"] for i in flagged["items"])
 
-    search = client.get("/api/artifacts", params={"search": "INVOICE_VIEWER"}).json()
+    search = client.get("/api/artifacts", params={"search": "INVOICE_VIEWER", "case_id": case_id}).json()
     assert search["total"] == 7  # + shimcache + amcache + mft corroboration
 
-    page = client.get("/api/artifacts", params={"limit": 5, "offset": 15}).json()
+    page = client.get("/api/artifacts", params={"limit": 5, "offset": 15, "case_id": case_id}).json()
     assert len(page["items"]) == 5 and page["total"] == 40
 
 
 def test_get_single_artifact_and_404(client):
-    client.post("/api/sample-data")
-    items = client.get("/api/artifacts", params={"type": "lnk"}).json()["items"]
+    case_id = client.post("/api/sample-data").json()["case"]["id"]
+    items = client.get(
+        "/api/artifacts", params={"type": "lnk", "case_id": case_id}
+    ).json()["items"]
     artifact_id = items[0]["id"]
     fetched = client.get(f"/api/artifacts/{artifact_id}")
     assert fetched.status_code == 200
@@ -66,17 +69,18 @@ def test_get_single_artifact_and_404(client):
 
 
 def test_timeline_endpoint(client):
-    client.post("/api/sample-data")
-    timeline = client.get("/api/timeline").json()
+    case_id = client.post("/api/sample-data").json()["case"]["id"]
+    timeline = client.get("/api/timeline", params={"case_id": case_id}).json()
     assert timeline["total"] == 40
     stamps = [i["timestamp"] for i in timeline["items"]]
     assert stamps == sorted(stamps)
 
-    evtx_only = client.get("/api/timeline", params={"type": "evtx"}).json()
+    evtx_only = client.get("/api/timeline", params={"type": "evtx", "case_id": case_id}).json()
     assert evtx_only["total"] == 9
 
     evening = client.get(
-        "/api/timeline", params={"start": "2026-12-18T23:00:00+00:00"}
+        "/api/timeline",
+        params={"start": "2026-12-18T23:00:00+00:00", "case_id": case_id},
     ).json()
     assert evening["total"] == 25
 
