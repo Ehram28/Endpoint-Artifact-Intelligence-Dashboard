@@ -17,18 +17,18 @@ dashboard with cases, IOC matching, analyst notes and PDF reporting.
 [![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](#architecture)
 [![MITRE ATT&CK](https://img.shields.io/badge/MITRE-ATT%26CK-c0392b?style=for-the-badge)](#detection-explainable-flags--mitre-attck)
 
-### ▶ [**Try the live demo**](https://endpoint-artifact-intelligence-dash.vercel.app)
+[![Try the live demo](https://img.shields.io/badge/%E2%96%B6_Try_the_Live_Demo-10b981?style=for-the-badge)](https://endpoint-artifact-intelligence-dash.vercel.app)
 
 *Read-only sample investigation, loaded automatically — no login needed.
 The free demo backend may take ~1 minute to wake up on first visit.*
 
-[Sample investigation](#the-sample-investigation) ·
-[Screenshots](#screenshots) ·
-[Parsers](#artifact-parsers) ·
-[Detection](#detection-explainable-flags--mitre-attck) ·
-[Quick start](#quick-start) ·
-[API](#api-reference) ·
-[Roadmap](#roadmap)
+[![Sample investigation](https://img.shields.io/badge/Sample_Investigation-1f2937?style=flat-square)](#the-sample-investigation)
+[![Screenshots](https://img.shields.io/badge/Screenshots-1f2937?style=flat-square)](#screenshots)
+[![Parsers](https://img.shields.io/badge/Parsers-1f2937?style=flat-square)](#artifact-parsers)
+[![Detection](https://img.shields.io/badge/Detection-1f2937?style=flat-square)](#detection-explainable-flags--mitre-attck)
+[![Quick start](https://img.shields.io/badge/Quick_Start-1f2937?style=flat-square)](#quick-start)
+[![API](https://img.shields.io/badge/API-1f2937?style=flat-square)](#api-reference)
+[![Roadmap](https://img.shields.io/badge/Roadmap-1f2937?style=flat-square)](#roadmap)
 
 </div>
 
@@ -427,7 +427,9 @@ about a minute while the free backend wakes up.
 
 Full step-by-step instructions — Render Blueprint, Vercel root directory
 and environment variable, CORS wiring, admin bootstrap and a verification
-checklist — are in **[DEPLOY.md](DEPLOY.md)**.
+checklist — are in the deployment guide:
+
+[![Deployment guide](https://img.shields.io/badge/DEPLOY.md-Deployment_Guide-10b981?style=for-the-badge)](DEPLOY.md)
 
 ---
 
@@ -608,10 +610,10 @@ Honest edges of the current build:
 Science and Technology (MUST), focused on cybersecurity and digital
 forensics (DFIR).
 
-- 🌐 Portfolio: [portfolio-rho-blue-12.vercel.app](https://portfolio-rho-blue-12.vercel.app/)
-- 💼 LinkedIn: [linkedin.com/in/ehram0605](https://www.linkedin.com/in/ehram0605)
-- 🐙 GitHub: [github.com/Ehram28](https://github.com/Ehram28)
-- ▶️ Live demo: [endpoint-artifact-intelligence-dash.vercel.app](https://endpoint-artifact-intelligence-dash.vercel.app)
+[![Portfolio](https://img.shields.io/badge/Portfolio-10b981?style=for-the-badge&logo=vercel&logoColor=white)](https://portfolio-rho-blue-12.vercel.app/)
+[![LinkedIn](https://img.shields.io/badge/LinkedIn-0A66C2?style=for-the-badge&logo=linkedin&logoColor=white)](https://www.linkedin.com/in/ehram0605)
+[![GitHub](https://img.shields.io/badge/GitHub-Ehram28-181717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Ehram28)
+[![Live Demo](https://img.shields.io/badge/Live_Demo-Open_Dashboard-10b981?style=for-the-badge)](https://endpoint-artifact-intelligence-dash.vercel.app)
 
 <div align="center">
 
