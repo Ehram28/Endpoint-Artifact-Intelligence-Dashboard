@@ -3,7 +3,12 @@
  *
  * Contract (backend/app/main.py + models.py). Phase 5: artifact
  * queries are case-scoped via `case_id` (omitted = Default case).
- *   GET    /health                    -> { status, service }
+ *   GET    /health                    -> { status, service, demo_mode, auth_enabled, access_mode }
+ *   POST   /api/auth/login            -> { access_token, user, expires_at }
+ *   POST   /api/auth/logout           -> { logged_out }
+ *   GET    /api/auth/me               -> AuthState
+ *   POST   /api/auth/change-password  -> { password_changed }
+ *   GET/POST/PATCH/DELETE /api/users  -> admin user management
  *   GET    /api/cases                 -> { items, default_case_id }
  *   POST   /api/cases                 -> Case
  *   PATCH  /api/cases/{id}            -> Case
@@ -143,6 +148,76 @@ export interface IocImportResult {
   iocs: Ioc[];
 }
 
+export type Role = "admin" | "analyst" | "viewer";
+export type AccessMode = "authenticated" | "demo" | "open_local";
+
+export interface AuthUser {
+  id: number;
+  username: string;
+  role: Role;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface AuthState {
+  authenticated: boolean;
+  anonymous: boolean;
+  user: AuthUser | null;
+  role: Role;
+  access_mode: AccessMode;
+  auth_enabled: boolean;
+  demo_mode: boolean;
+  can_mutate: boolean;
+  is_admin: boolean;
+}
+
+export interface Health {
+  status: string;
+  service: string;
+  demo_mode: boolean;
+  auth_enabled: boolean;
+  access_mode: AccessMode;
+}
+
+export interface LoginResult {
+  access_token: string;
+  token_type: string;
+  expires_at: string;
+  user: AuthUser;
+}
+
+const AUTH_TOKEN_KEY = "eaid.authToken";
+export const UNAUTHORIZED_EVENT = "eaid:unauthorized";
+let authToken: string | null = null;
+
+export function getAuthToken(): string | null {
+  if (authToken) return authToken;
+  if (typeof window !== "undefined") {
+    authToken = window.localStorage.getItem(AUTH_TOKEN_KEY);
+  }
+  return authToken;
+}
+
+export function setAuthToken(token: string | null): void {
+  authToken = token;
+  if (typeof window !== "undefined") {
+    if (token) window.localStorage.setItem(AUTH_TOKEN_KEY, token);
+    else window.localStorage.removeItem(AUTH_TOKEN_KEY);
+  }
+}
+
+function authHeaders(): Record<string, string> {
+  const token = getAuthToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+function notifyUnauthorized(path: string): void {
+  if (typeof window === "undefined" || path === "/api/auth/login") return;
+  const hadToken = getAuthToken() !== null;
+  setAuthToken(null);
+  if (hadToken) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+}
+
 export class ApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -156,13 +231,18 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     res = await fetch(`${API_BASE}${path}`, {
       ...init,
-      headers: { Accept: "application/json", ...(init?.headers ?? {}) },
+      headers: {
+        Accept: "application/json",
+        ...authHeaders(),
+        ...(init?.headers ?? {}),
+      },
       cache: "no-store",
     });
   } catch {
     throw new ApiError(0, "Backend unreachable");
   }
   if (!res.ok) {
+    if (res.status === 401) notifyUnauthorized(path);
     let detail = `Request failed (${res.status})`;
     try {
       const body = (await res.json()) as { detail?: string };
@@ -183,8 +263,74 @@ function jsonInit(method: string, body: unknown): RequestInit {
   };
 }
 
-export function fetchHealth(): Promise<{ status: string; service: string }> {
+export function fetchHealth(): Promise<Health> {
   return request("/health");
+}
+
+// -- authentication ----------------------------------------------------------
+
+export async function login(
+  username: string,
+  password: string,
+): Promise<LoginResult> {
+  const result = await request<LoginResult>(
+    "/api/auth/login",
+    jsonInit("POST", { username, password }),
+  );
+  setAuthToken(result.access_token);
+  return result;
+}
+
+export async function logout(): Promise<void> {
+  try {
+    await request("/api/auth/logout", { method: "POST" });
+  } finally {
+    setAuthToken(null);
+  }
+}
+
+export function fetchMe(): Promise<AuthState> {
+  return request("/api/auth/me");
+}
+
+export function changePassword(
+  currentPassword: string,
+  newPassword: string,
+): Promise<{ password_changed: boolean }> {
+  return request(
+    "/api/auth/change-password",
+    jsonInit("POST", {
+      current_password: currentPassword,
+      new_password: newPassword,
+    }),
+  );
+}
+
+// -- user management (admin) ---------------------------------------------------
+
+export function fetchUsers(): Promise<{ items: AuthUser[] }> {
+  return request("/api/users");
+}
+
+export function createUser(payload: {
+  username: string;
+  password: string;
+  role: Role;
+}): Promise<AuthUser> {
+  return request("/api/users", jsonInit("POST", payload));
+}
+
+export function updateUser(
+  userId: number,
+  patch: { role?: Role; is_active?: boolean; password?: string },
+): Promise<AuthUser> {
+  return request(`/api/users/${userId}`, jsonInit("PATCH", patch));
+}
+
+export function deleteUser(
+  userId: number,
+): Promise<{ deleted_user_id: number }> {
+  return request(`/api/users/${userId}`, { method: "DELETE" });
 }
 
 // -- cases ---------------------------------------------------------------
@@ -315,11 +461,15 @@ export function deleteIoc(iocId: number): Promise<{ deleted_ioc_id: number }> {
 async function download(path: string, fallbackName: string): Promise<void> {
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}${path}`, { cache: "no-store" });
+    res = await fetch(`${API_BASE}${path}`, {
+      cache: "no-store",
+      headers: authHeaders(),
+    });
   } catch {
     throw new ApiError(0, "Backend unreachable");
   }
   if (!res.ok) {
+    if (res.status === 401) notifyUnauthorized(path);
     let detail = `Download failed (${res.status})`;
     try {
       const body = (await res.json()) as { detail?: string };

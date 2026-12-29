@@ -96,21 +96,32 @@ export function IocBadge({ artifact }: { artifact: Artifact }) {
 export function StarButton({
   bookmarked,
   onToggle,
+  disabled = false,
 }: {
   bookmarked: boolean;
   onToggle: () => void;
+  disabled?: boolean;
 }) {
   return (
     <button
       type="button"
       aria-pressed={bookmarked}
       aria-label={bookmarked ? "Remove bookmark" : "Bookmark artifact"}
-      title={bookmarked ? "Bookmarked — click to remove" : "Bookmark artifact"}
+      disabled={disabled}
+      title={
+        disabled
+          ? bookmarked
+            ? "Bookmarked (read-only)"
+            : "Bookmark unavailable in read-only mode"
+          : bookmarked
+            ? "Bookmarked — click to remove"
+            : "Bookmark artifact"
+      }
       onClick={(e) => {
         e.stopPropagation();
         onToggle();
       }}
-      className={`shrink-0 rounded p-1 transition-colors ${
+      className={`shrink-0 rounded p-1 transition-colors disabled:cursor-not-allowed ${
         bookmarked ? "text-warn" : "text-faint hover:text-warn"
       }`}
     >

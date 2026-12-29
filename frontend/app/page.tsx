@@ -9,15 +9,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   API_BASE,
+  ApiError,
+  UNAUTHORIZED_EVENT,
   createCase,
   deleteCase,
   downloadReport,
   fetchCases,
   fetchHealth,
+  fetchMe,
   fetchStats,
   ingestFile,
   loadSampleData,
+  logout,
   type Artifact,
+  type AuthState,
+  type Health,
   type CaseInfo,
   type Stats,
 } from "@/lib/api";
@@ -27,10 +33,15 @@ import Timeline from "@/components/Timeline";
 import Explorer from "@/components/Explorer";
 import IocPanel from "@/components/IocPanel";
 import ArtifactDetail from "@/components/ArtifactDetail";
+import {
+  ChangePasswordDialog,
+  LoginView,
+  UsersPanel,
+} from "@/components/Auth";
 
-type Tab = "overview" | "timeline" | "explorer" | "iocs";
+type Tab = "overview" | "timeline" | "explorer" | "iocs" | "users";
 
-const TABS: { id: Tab; label: string }[] = [
+const BASE_TABS: { id: Tab; label: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "timeline", label: "Timeline" },
   { id: "explorer", label: "Artifact Explorer" },
@@ -41,6 +52,10 @@ const CASE_STORAGE_KEY = "eaid.activeCaseId";
 
 export default function Home() {
   const [online, setOnline] = useState<boolean | null>(null);
+  const [health, setHealth] = useState<Health | null>(null);
+  const [authState, setAuthState] = useState<AuthState | null>(null);
+  const [showLogin, setShowLogin] = useState(false);
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const [cases, setCases] = useState<CaseInfo[]>([]);
   const [caseId, setCaseId] = useState<number | null>(null);
   const [stats, setStats] = useState<Stats | null>(null);
@@ -52,12 +67,47 @@ export default function Home() {
   const [selected, setSelected] = useState<Artifact | null>(null);
   const [explorerFlaggedOnly, setExplorerFlaggedOnly] = useState(false);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const authIdentityRef = useRef<string>("none");
 
   const showNotice = useCallback((result: ActionResult) => {
     setNotice(result);
     if (noticeTimer.current) clearTimeout(noticeTimer.current);
     noticeTimer.current = setTimeout(() => setNotice(null), 8000);
   }, []);
+
+  const refreshAuth = useCallback(
+    async (knownHealth?: Health): Promise<AuthState | null> => {
+      try {
+        const state = await fetchMe();
+        setAuthState(state);
+        return state;
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 401) {
+          setAuthState(null);
+          return null;
+        }
+        if (e instanceof ApiError && e.status === 404 && knownHealth) {
+          // Staggered deploy: new frontend, pre-Phase-6 backend. Keep
+          // the demo explorable read-only until the backend catches up.
+          const state: AuthState = {
+            authenticated: false,
+            anonymous: true,
+            user: null,
+            role: knownHealth.demo_mode ? "viewer" : "admin",
+            access_mode: knownHealth.demo_mode ? "demo" : "open_local",
+            auth_enabled: false,
+            demo_mode: knownHealth.demo_mode,
+            can_mutate: !knownHealth.demo_mode,
+            is_admin: false,
+          };
+          setAuthState(state);
+          return state;
+        }
+        throw e;
+      }
+    },
+    [],
+  );
 
   const refreshCases = useCallback(async (): Promise<CaseInfo[]> => {
     try {
@@ -96,19 +146,33 @@ export default function Home() {
     });
   }, [refreshCases]);
 
-  // Backend health poll — drives the status dot and offline/empty states,
-  // and auto-recovers when the backend comes back.
+  // Backend health/auth poll — drives status, access mode and the
+  // login/read-only states, and auto-recovers when the backend returns.
   useEffect(() => {
     let cancelled = false;
     const check = async () => {
       try {
-        await fetchHealth();
-        if (!cancelled) {
-          setOnline((was) => {
-            if (was !== true) void initialiseCases();
-            return true;
-          });
+        const rawHealth = await fetchHealth();
+        const nextHealth: Health = {
+          ...rawHealth,
+          demo_mode: Boolean(rawHealth.demo_mode),
+          auth_enabled: Boolean(rawHealth.auth_enabled),
+          access_mode:
+            rawHealth.access_mode ??
+            (rawHealth.demo_mode ? "demo" : "open_local"),
+        };
+        const nextAuth = await refreshAuth(nextHealth);
+        if (cancelled) return;
+        setHealth(nextHealth);
+        setOnline(true);
+        const identity = nextAuth
+          ? `${nextAuth.access_mode}:${nextAuth.user?.id ?? "anonymous"}:${nextAuth.role}`
+          : "unauthenticated";
+        if (nextAuth && identity !== authIdentityRef.current) {
+          authIdentityRef.current = identity;
+          void initialiseCases();
         }
+        if (!nextAuth) authIdentityRef.current = identity;
       } catch {
         if (!cancelled) setOnline(false);
       }
@@ -119,7 +183,31 @@ export default function Home() {
       cancelled = true;
       clearInterval(id);
     };
-  }, [initialiseCases]);
+  }, [initialiseCases, refreshAuth]);
+
+  // A 401 from any API call means the stored session expired or was
+  // revoked. Demo mode falls back to anonymous read-only; authenticated
+  // mode returns to the login view.
+  useEffect(() => {
+    const onUnauthorized = () => {
+      setSelected(null);
+      void refreshAuth().then((state) => {
+        if (state) {
+          authIdentityRef.current = `${state.access_mode}:anonymous:${state.role}`;
+          void initialiseCases();
+          setRefreshKey((k) => k + 1);
+        } else {
+          authIdentityRef.current = "unauthenticated";
+          setCases([]);
+          setCaseId(null);
+          setStats(null);
+          setTab("overview");
+        }
+      });
+    };
+    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+  }, [initialiseCases, refreshAuth]);
 
   useEffect(() => {
     if (online && caseId != null) {
@@ -261,13 +349,70 @@ export default function Home() {
     void refreshStats(caseId);
   }, [caseId, refreshCases, refreshStats]);
 
+  const handleLoggedIn = useCallback(async () => {
+    const state = await refreshAuth();
+    if (state) {
+      authIdentityRef.current = `${state.access_mode}:${state.user?.id ?? "anonymous"}:${state.role}`;
+    }
+    setShowLogin(false);
+    await initialiseCases();
+    setRefreshKey((k) => k + 1);
+    showNotice({
+      kind: "success",
+      text: state?.user
+        ? `Logged in as ${state.user.username} (${state.user.role}).`
+        : "Logged in.",
+    });
+  }, [initialiseCases, refreshAuth, showNotice]);
+
+  const handleLogout = useCallback(async () => {
+    try {
+      await logout();
+    } catch {
+      /* token is cleared locally even if the backend is unreachable */
+    }
+    setSelected(null);
+    setShowLogin(false);
+    setTab("overview");
+    const state = await refreshAuth().catch(() => null);
+    if (state) {
+      authIdentityRef.current = `${state.access_mode}:anonymous:${state.role}`;
+      await initialiseCases();
+      setRefreshKey((k) => k + 1);
+      showNotice({
+        kind: "success",
+        text: "Logged out. The demo is read-only until you log in again.",
+      });
+    } else {
+      authIdentityRef.current = "unauthenticated";
+      setCases([]);
+      setCaseId(null);
+      setStats(null);
+      showNotice({ kind: "success", text: "Logged out." });
+    }
+  }, [initialiseCases, refreshAuth, showNotice]);
+
   const activeCase = cases.find((c) => c.id === caseId) ?? null;
+  const canMutate = authState?.can_mutate ?? false;
+  const isAdmin = authState?.is_admin ?? false;
+  const tabs = isAdmin
+    ? [...BASE_TABS, { id: "users" as Tab, label: "Users" }]
+    : BASE_TABS;
+  const authRequired = Boolean(
+    health?.auth_enabled && !health.demo_mode && !authState?.authenticated,
+  );
+  const showLoginView = showLogin || authRequired;
   const isEmpty = online === true && stats !== null && stats.total === 0;
 
   return (
     <div className="flex min-h-screen flex-col">
       <Header
         online={online}
+        authState={authState}
+        canMutate={canMutate}
+        onLogin={() => setShowLogin(true)}
+        onLogout={() => void handleLogout()}
+        onChangePassword={() => setChangePasswordOpen(true)}
         busy={busy}
         cases={cases}
         caseId={caseId}
@@ -279,6 +424,12 @@ export default function Home() {
         onDownloadReport={handleDownloadReport}
         reportBusy={reportBusy}
       />
+
+      {authState?.access_mode === "demo" && !authState.authenticated && (
+        <div className="border-b border-warn/30 bg-warn/10 px-4 py-2.5 text-center text-sm text-warn sm:px-6">
+          Demo — read-only. Log in as an analyst or admin to make changes.
+        </div>
+      )}
 
       {notice && (
         <div
@@ -296,7 +447,15 @@ export default function Home() {
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-5 sm:px-6">
         {online === false ? (
           <OfflineState />
-        ) : online === null || stats === null || caseId === null ? (
+        ) : showLoginView && health ? (
+          <LoginView
+            demoMode={health.demo_mode}
+            onLoggedIn={handleLoggedIn}
+            onCancel={
+              health.demo_mode ? () => setShowLogin(false) : undefined
+            }
+          />
+        ) : online === null || health === null || authState === null || stats === null || caseId === null ? (
           <p className="py-16 text-center font-mono text-sm text-muted">
             Connecting to backend at {API_BASE}…
           </p>
@@ -306,7 +465,7 @@ export default function Home() {
               className="mb-5 flex gap-1 border-b border-line"
               aria-label="Dashboard views"
             >
-              {TABS.map((t) => (
+              {tabs.map((t) => (
                 <button
                   key={t.id}
                   type="button"
@@ -333,9 +492,11 @@ export default function Home() {
               ))}
             </nav>
 
-            {isEmpty && tab !== "iocs" ? (
+            {isEmpty && tab !== "iocs" && tab !== "users" ? (
               <EmptyState
                 busy={busy}
+                canMutate={canMutate}
+                onLogin={() => setShowLogin(true)}
                 caseName={activeCase?.name ?? "this case"}
                 onLoadSample={handleLoadSample}
                 onUpload={handleUpload}
@@ -356,6 +517,7 @@ export default function Home() {
                 )}
                 {tab === "timeline" && (
                   <Timeline
+                    canMutate={canMutate}
                     caseId={caseId}
                     refreshKey={refreshKey}
                     onSelect={setSelected}
@@ -364,6 +526,7 @@ export default function Home() {
                 )}
                 {tab === "explorer" && (
                   <Explorer
+                    canMutate={canMutate}
                     caseId={caseId}
                     refreshKey={refreshKey}
                     flaggedOnly={explorerFlaggedOnly}
@@ -375,12 +538,19 @@ export default function Home() {
                 )}
                 {tab === "iocs" && (
                   <IocPanel
+                    canMutate={canMutate}
                     caseId={caseId}
                     refreshKey={refreshKey}
                     onChanged={() => {
                       handleChanged();
                       setRefreshKey((k) => k + 1);
                     }}
+                    onNotice={showNotice}
+                  />
+                )}
+                {tab === "users" && isAdmin && authState.user && (
+                  <UsersPanel
+                    currentUser={authState.user}
                     onNotice={showNotice}
                   />
                 )}
@@ -395,18 +565,26 @@ export default function Home() {
           Endpoint Artifact Intelligence Dashboard · API {API_BASE} · all
           timestamps UTC
           {activeCase && <> · case: {activeCase.name}</>}
+          {authState && <> · access: {authState.access_mode} / {authState.role}</>}
         </p>
       </footer>
 
       {selected && (
         <ArtifactDetail
           artifact={selected}
+          canMutate={canMutate}
           onClose={() => setSelected(null)}
           onUpdated={(updated) => {
             setSelected(updated);
             handleChanged();
             setRefreshKey((k) => k + 1);
           }}
+        />
+      )}
+      {changePasswordOpen && (
+        <ChangePasswordDialog
+          onClose={() => setChangePasswordOpen(false)}
+          onNotice={showNotice}
         />
       )}
     </div>
@@ -451,14 +629,18 @@ function OfflineState() {
 
 function EmptyState({
   busy,
+  canMutate,
   caseName,
   onLoadSample,
   onUpload,
+  onLogin,
 }: {
   busy: boolean;
+  canMutate: boolean;
   caseName: string;
   onLoadSample: () => void;
   onUpload: (files: FileList) => void;
+  onLogin: () => void;
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
   return (
@@ -488,7 +670,9 @@ function EmptyState({
         History, *.automaticDestinations-ms, NTUSER.DAT / SYSTEM /
         Amcache.hve hives, $I files, $MFT, ActivitiesCache.db, JSON
         imports) into this case.
+        {!canMutate && " This view is read-only; log in as an analyst to add evidence."}
       </p>
+      {canMutate ? (
       <div className="mt-5 flex flex-wrap justify-center gap-2.5">
         <button
           type="button"
@@ -519,6 +703,15 @@ function EmptyState({
           }}
         />
       </div>
+      ) : (
+        <button
+          type="button"
+          onClick={onLogin}
+          className="mt-5 rounded border border-accent-dim bg-accent-dim/30 px-4 py-2 text-sm font-medium text-accent transition-colors hover:bg-accent-dim/50"
+        >
+          Log in
+        </button>
+      )}
     </div>
   );
 }

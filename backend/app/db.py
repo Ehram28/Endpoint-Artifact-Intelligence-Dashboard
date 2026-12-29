@@ -1,4 +1,4 @@
-"""SQLite storage for cases, artifacts and IOCs (stdlib sqlite3, no ORM).
+"""SQLite storage for cases, artifacts, IOCs and auth (stdlib sqlite3).
 
 Phase 5 schema: artifacts belong to a case, carry an analyst note +
 bookmark, and can match case-scoped IOCs (``artifact_ioc_matches``).
@@ -73,6 +73,22 @@ CREATE INDEX IF NOT EXISTS idx_artifacts_type ON artifacts(source_type);
 CREATE INDEX IF NOT EXISTS idx_artifacts_flagged ON artifacts(flagged);
 CREATE INDEX IF NOT EXISTS idx_iocs_case ON iocs(case_id);
 CREATE INDEX IF NOT EXISTS idx_matches_ioc ON artifact_ioc_matches(ioc_id);
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('admin', 'analyst', 'viewer')),
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
 """
 
 # Effective flag: rule-flagged OR matched by an IOC in the same case.

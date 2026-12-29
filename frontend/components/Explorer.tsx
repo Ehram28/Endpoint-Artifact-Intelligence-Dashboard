@@ -18,6 +18,7 @@ import type { ActionResult } from "./Header";
 const PAGE_SIZE = 15;
 
 interface ExplorerProps {
+  canMutate: boolean;
   caseId: number;
   refreshKey: number;
   flaggedOnly: boolean;
@@ -28,6 +29,7 @@ interface ExplorerProps {
 }
 
 export default function Explorer({
+  canMutate,
   caseId,
   refreshKey,
   flaggedOnly,
@@ -290,6 +292,7 @@ export default function Explorer({
                     <td className="px-2 py-2.5">
                       <StarButton
                         bookmarked={item.bookmarked}
+                        disabled={!canMutate}
                         onToggle={() => void handleToggleBookmark(item)}
                       />
                     </td>

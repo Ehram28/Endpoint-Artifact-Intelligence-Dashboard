@@ -17,6 +17,8 @@ default when nothing is set:
   deployed frontend URL). Localhost origins are always allowed.
 - ``MAX_UPLOAD_MB`` — ingest upload size cap (default 25).
 - ``EAID_DB_PATH`` — SQLite database path override.
+- ``ADMIN_USERNAME`` / ``ADMIN_PASSWORD`` — bootstrap the first admin
+  when no users exist (ignored after users have been created).
 - ``PORT`` — read by the container start command, not the app:
   ``uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}``
 """
@@ -28,11 +30,12 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel
 
+from .auth import AuthError, AuthService, Principal
 from .db import SAMPLE_CASE_NAME, ArtifactStore, CaseError
 from .export import records_to_csv, records_to_json
 from .ingest import ingest_file
@@ -98,11 +101,33 @@ class IocImport(BaseModel):
     case_id: int | None = None
 
 
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+
+class UserCreate(BaseModel):
+    username: str
+    password: str
+    role: str = "viewer"
+
+
+class UserUpdate(BaseModel):
+    role: str | None = None
+    is_active: bool | None = None
+    password: str | None = None
+
+
 def create_app(db_path: str | Path | None = None) -> FastAPI:
     app = FastAPI(
         title="Endpoint Artifact Intelligence Dashboard",
         description="DFIR artifact collection, normalisation and timeline API",
-        version="0.5.0",
+        version="0.6.0",
     )
     # Localhost frontend development always works; deployed frontends
     # are added via CORS_ORIGINS (comma-separated, see DEPLOY.md).
@@ -118,8 +143,11 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         db_path or os.environ.get("EAID_DB_PATH", str(DEFAULT_DB))
     )
     app.state.store = store
+    demo_mode = env_flag("DEMO_MODE")
+    auth = AuthService(store._conn, demo_mode=demo_mode)
+    app.state.auth = auth
 
-    if env_flag("DEMO_MODE"):
+    if demo_mode:
         # Public demo: never serve an empty dashboard. Seed the sample
         # scenario once; restarts against the same DB are a no-op
         # (and load_sample_data itself dedupes, so this is safe even
@@ -136,36 +164,205 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         except CaseError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+    def bearer_token(request: Request) -> str | None:
+        header = request.headers.get("Authorization")
+        if header is None:
+            return None
+        scheme, separator, token = header.partition(" ")
+        if not separator or scheme.lower() != "bearer" or not token.strip():
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid authorization header",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        return token.strip()
+
+    def current_principal(request: Request) -> Principal:
+        token = bearer_token(request)
+        if token is not None:
+            principal = auth.principal_for_token(token)
+            if principal is None:
+                raise HTTPException(
+                    status_code=401,
+                    detail="Session is invalid or expired",
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+            return principal
+        if demo_mode or not auth.auth_enabled:
+            return auth.anonymous_principal()
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    def read_principal(request: Request) -> Principal:
+        principal = current_principal(request)
+        if not principal.has_role("viewer"):
+            raise HTTPException(status_code=403, detail="Read access denied")
+        return principal
+
+    def analyst_principal(request: Request) -> Principal:
+        principal = current_principal(request)
+        if not principal.has_role("analyst"):
+            detail = (
+                "Demo is read-only. Log in as an analyst or admin to make changes."
+                if demo_mode and not principal.authenticated
+                else "Your role is read-only; analyst or admin access is required."
+            )
+            raise HTTPException(status_code=403, detail=detail)
+        return principal
+
+    def authenticated_principal(request: Request) -> Principal:
+        principal = current_principal(request)
+        if not principal.authenticated:
+            raise HTTPException(
+                status_code=401,
+                detail="Authentication required",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        return principal
+
+    def admin_principal(request: Request) -> Principal:
+        principal = authenticated_principal(request)
+        if principal.role != "admin":
+            raise HTTPException(
+                status_code=403, detail="Admin access is required"
+            )
+        return principal
+
     @app.get("/health")
     def health() -> dict:
         return {
             "status": "ok",
             "service": "endpoint-artifact-intelligence-dashboard",
-            "demo_mode": env_flag("DEMO_MODE"),
+            "demo_mode": demo_mode,
+            "auth_enabled": auth.auth_enabled,
+            "access_mode": auth.access_mode,
         }
+
+    # -- authentication -------------------------------------------------------
+
+    @app.post("/api/auth/login")
+    def login(payload: LoginRequest, request: Request) -> dict:
+        client_ip = request.client.host if request.client else "unknown"
+        try:
+            return auth.login(payload.username, payload.password, client_ip)
+        except AuthError as exc:
+            raise HTTPException(
+                status_code=exc.status_code, detail=str(exc)
+            ) from exc
+
+    @app.post("/api/auth/logout")
+    def logout(
+        principal: Principal = Depends(authenticated_principal),
+    ) -> dict:
+        auth.logout(principal)
+        return {"logged_out": True}
+
+    @app.get("/api/auth/me")
+    def me(principal: Principal = Depends(current_principal)) -> dict:
+        return principal.to_dict(
+            auth_enabled=auth.auth_enabled, demo_mode=demo_mode
+        )
+
+    @app.post("/api/auth/change-password")
+    def change_password(
+        payload: ChangePasswordRequest,
+        principal: Principal = Depends(authenticated_principal),
+    ) -> dict:
+        try:
+            return auth.change_password(
+                principal, payload.current_password, payload.new_password
+            )
+        except AuthError as exc:
+            raise HTTPException(
+                status_code=exc.status_code, detail=str(exc)
+            ) from exc
+
+    # -- user management (admin only) ------------------------------------------
+
+    @app.get("/api/users")
+    def list_users(
+        _principal: Principal = Depends(admin_principal),
+    ) -> dict:
+        return {"items": auth.list_users()}
+
+    @app.post("/api/users", status_code=201)
+    def create_user(
+        payload: UserCreate,
+        _principal: Principal = Depends(admin_principal),
+    ) -> dict:
+        try:
+            return auth.create_user(payload.username, payload.password, payload.role)
+        except AuthError as exc:
+            raise HTTPException(
+                status_code=exc.status_code, detail=str(exc)
+            ) from exc
+
+    @app.patch("/api/users/{user_id}")
+    def update_user(
+        user_id: int,
+        payload: UserUpdate,
+        principal: Principal = Depends(admin_principal),
+    ) -> dict:
+        try:
+            return auth.update_user(
+                principal,
+                user_id,
+                role=payload.role,
+                is_active=payload.is_active,
+                password=payload.password,
+            )
+        except AuthError as exc:
+            raise HTTPException(
+                status_code=exc.status_code, detail=str(exc)
+            ) from exc
+
+    @app.delete("/api/users/{user_id}")
+    def delete_user(
+        user_id: int,
+        principal: Principal = Depends(admin_principal),
+    ) -> dict:
+        try:
+            return auth.delete_user(principal, user_id)
+        except AuthError as exc:
+            raise HTTPException(
+                status_code=exc.status_code, detail=str(exc)
+            ) from exc
 
     # -- cases ------------------------------------------------------------
 
     @app.get("/api/cases")
-    def list_cases() -> dict:
+    def list_cases(_principal: Principal = Depends(read_principal)) -> dict:
         return {"items": store.list_cases(), "default_case_id": store.default_case_id}
 
     @app.post("/api/cases", status_code=201)
-    def create_case(payload: CaseCreate) -> dict:
+    def create_case(
+        payload: CaseCreate,
+        _principal: Principal = Depends(analyst_principal),
+    ) -> dict:
         try:
             return store.create_case(payload.name, payload.description)
         except CaseError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.get("/api/cases/{case_id}")
-    def get_case(case_id: int) -> dict:
+    def get_case(
+        case_id: int,
+        _principal: Principal = Depends(read_principal),
+    ) -> dict:
         case = store.get_case(case_id)
         if case is None:
             raise HTTPException(status_code=404, detail=f"Case {case_id} does not exist")
         return case
 
     @app.patch("/api/cases/{case_id}")
-    def update_case(case_id: int, payload: CaseUpdate) -> dict:
+    def update_case(
+        case_id: int,
+        payload: CaseUpdate,
+        _principal: Principal = Depends(analyst_principal),
+    ) -> dict:
         try:
             return store.update_case(case_id, payload.name, payload.description)
         except CaseError as exc:
@@ -173,7 +370,10 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             raise HTTPException(status_code=status, detail=str(exc)) from exc
 
     @app.delete("/api/cases/{case_id}")
-    def delete_case(case_id: int) -> dict:
+    def delete_case(
+        case_id: int,
+        _principal: Principal = Depends(analyst_principal),
+    ) -> dict:
         try:
             return store.delete_case(case_id)
         except CaseError as exc:
@@ -182,7 +382,10 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     # -- artifacts ----------------------------------------------------------
 
     @app.get("/api/stats")
-    def stats(case_id: int | None = Query(default=None)) -> dict:
+    def stats(
+        case_id: int | None = Query(default=None),
+        _principal: Principal = Depends(read_principal),
+    ) -> dict:
         return store.stats(case_id=resolve_case(case_id))
 
     @app.get("/api/artifacts")
@@ -198,6 +401,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         case_id: int | None = Query(default=None),
         limit: int = Query(default=50, ge=1, le=500),
         offset: int = Query(default=0, ge=0),
+        _principal: Principal = Depends(read_principal),
     ) -> dict:
         records, total = store.list_artifacts(
             source_type=type,
@@ -216,14 +420,21 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         }
 
     @app.get("/api/artifacts/{artifact_id}")
-    def get_artifact(artifact_id: int) -> dict:
+    def get_artifact(
+        artifact_id: int,
+        _principal: Principal = Depends(read_principal),
+    ) -> dict:
         record = store.get_artifact(artifact_id)
         if record is None:
             raise HTTPException(status_code=404, detail="Artifact not found")
         return record.to_dict()
 
     @app.patch("/api/artifacts/{artifact_id}")
-    def update_artifact(artifact_id: int, payload: ArtifactUpdate) -> dict:
+    def update_artifact(
+        artifact_id: int,
+        payload: ArtifactUpdate,
+        _principal: Principal = Depends(analyst_principal),
+    ) -> dict:
         record = store.update_artifact(
             artifact_id, note=payload.note, bookmarked=payload.bookmarked
         )
@@ -238,6 +449,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         end: str | None = Query(default=None, description="ISO-8601 upper bound"),
         case_id: int | None = Query(default=None),
         limit: int = Query(default=500, ge=1, le=5000),
+        _principal: Principal = Depends(read_principal),
     ) -> dict:
         records = store.timeline(
             source_type=type,
@@ -259,6 +471,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         flagged: bool = Query(default=False),
         bookmarked: bool = Query(default=False),
         case_id: int | None = Query(default=None),
+        _principal: Principal = Depends(read_principal),
     ) -> Response:
         records = store.export_artifacts(
             source_type=type,
@@ -293,7 +506,10 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         )
 
     @app.get("/api/report")
-    def pdf_report(case_id: int | None = Query(default=None)) -> Response:
+    def pdf_report(
+        case_id: int | None = Query(default=None),
+        _principal: Principal = Depends(read_principal),
+    ) -> Response:
         resolved = resolve_case(case_id)
         case = store.get_case(resolved)
         records = store.export_artifacts(case_id=resolved)
@@ -319,12 +535,18 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     # -- IOCs -----------------------------------------------------------------
 
     @app.get("/api/iocs")
-    def list_iocs(case_id: int | None = Query(default=None)) -> dict:
+    def list_iocs(
+        case_id: int | None = Query(default=None),
+        _principal: Principal = Depends(read_principal),
+    ) -> dict:
         resolved = resolve_case(case_id)
         return {"case_id": resolved, "items": store.list_iocs(resolved)}
 
     @app.post("/api/iocs", status_code=201)
-    def create_ioc(payload: IocCreate) -> dict:
+    def create_ioc(
+        payload: IocCreate,
+        _principal: Principal = Depends(analyst_principal),
+    ) -> dict:
         resolved = resolve_case(payload.case_id)
         try:
             ioc, created = store.add_ioc(
@@ -338,7 +560,10 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         return {**ioc, "created": created}
 
     @app.post("/api/iocs/import")
-    def import_iocs(payload: IocImport) -> dict:
+    def import_iocs(
+        payload: IocImport,
+        _principal: Principal = Depends(analyst_principal),
+    ) -> dict:
         resolved = resolve_case(payload.case_id)
         try:
             entries = parse_ioc_import(payload.content)
@@ -347,7 +572,10 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         return store.import_iocs(entries, case_id=resolved)
 
     @app.delete("/api/iocs/{ioc_id}")
-    def delete_ioc(ioc_id: int) -> dict:
+    def delete_ioc(
+        ioc_id: int,
+        _principal: Principal = Depends(analyst_principal),
+    ) -> dict:
         if not store.delete_ioc(ioc_id):
             raise HTTPException(status_code=404, detail="IOC not found")
         return {"deleted_ioc_id": ioc_id}
@@ -358,6 +586,7 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     async def ingest_upload(
         file: UploadFile = File(...),
         case_id: int | None = Form(default=None),
+        _principal: Principal = Depends(analyst_principal),
     ) -> dict:
         resolved = resolve_case(case_id)
         suffix = Path(file.filename or "upload").suffix
@@ -393,7 +622,9 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         return result
 
     @app.post("/api/sample-data")
-    def sample_data() -> dict:
+    def sample_data(
+        _principal: Principal = Depends(analyst_principal),
+    ) -> dict:
         result = load_sample_data(store)
         return {**result, "stats": store.stats(case_id=result["case"]["id"])}
 

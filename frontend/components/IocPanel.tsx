@@ -17,6 +17,7 @@ import {
 import type { ActionResult } from "./Header";
 
 interface IocPanelProps {
+  canMutate: boolean;
   caseId: number;
   refreshKey: number;
   onChanged: () => void;
@@ -26,6 +27,7 @@ interface IocPanelProps {
 const IOC_TYPES = ["auto", "sha1", "md5", "ip", "domain", "filename"] as const;
 
 export default function IocPanel({
+  canMutate,
   caseId,
   refreshKey,
   onChanged,
@@ -151,6 +153,7 @@ export default function IocPanel({
           IOCs are scoped to this case. Matches flag artifacts (distinct
           “IOC match” reason) at ingest and retroactively when an IOC is
           added; removing an IOC un-flags artifacts it alone had flagged.
+          {!canMutate && " This view is read-only for your role."}
         </p>
         {error ? (
           <p className="mt-4 rounded border border-danger/40 bg-danger/10 px-4 py-3 text-sm text-danger">
@@ -191,6 +194,7 @@ export default function IocPanel({
                       {ioc.match_count}
                     </td>
                     <td className="py-2.5 text-right">
+                      {canMutate && (
                       <button
                         type="button"
                         disabled={busy}
@@ -200,6 +204,7 @@ export default function IocPanel({
                       >
                         Delete
                       </button>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -210,6 +215,7 @@ export default function IocPanel({
       </section>
 
       {/* Add + import */}
+      {canMutate && (
       <div className="space-y-5 lg:col-span-2">
         <section className="rounded-lg border border-line bg-panel px-5 py-4">
           <h2 className="text-sm font-semibold tracking-wide text-fg uppercase">
@@ -312,6 +318,7 @@ export default function IocPanel({
           </div>
         </section>
       </div>
+      )}
     </div>
   );
 }

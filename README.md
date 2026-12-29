@@ -13,18 +13,22 @@ decompression, and CSV/JSON/PDF report export. Phase 4 adds Recycle
 Bin, ShimCache, Amcache, ShellBags, $MFT and Windows Timeline
 parsers — twelve artifact sources in one timeline. Phase 5 adds the
 investigator workflow: multi-case management, analyst notes and
-bookmarks, IOC matching, and MITRE ATT&CK technique mapping.
+bookmarks, IOC matching, and MITRE ATT&CK technique mapping. Phase 6
+adds authentication and roles: admin/analyst/viewer accounts, bearer
+sessions, a read-only public demo, and admin user management.
 
 ## Live demo
 
-**Demo:** _link coming soon — deploy in progress_
-(`https://endpoint-artifact-dashboard.vercel.app`)
+**Demo:** https://endpoint-artifact-intelligence-dash.vercel.app
+(read-only sample case; the free demo server may take ~1 minute to wake up)
 
 The public demo runs the Next.js frontend on Vercel and the FastAPI
 backend on Render's free tier with `DEMO_MODE=true`, so the sample
 investigation (40 artifacts, 23 flagged) is loaded automatically.
-First visit may take about a minute while the free backend wakes up.
-Deployment steps: [DEPLOY.md](DEPLOY.md).
+Anonymous visitors can explore and export the fictional sample case
+read-only; changes require an analyst/admin login. First visit may
+take about a minute while the free backend wakes up. Deployment steps:
+[DEPLOY.md](DEPLOY.md).
 
 ## Screenshots
 
@@ -35,6 +39,8 @@ Deployment steps: [DEPLOY.md](DEPLOY.md).
 ![Artifact Explorer — search, filters, bookmarks and CSV/JSON export](docs/screenshots/explorer.png)
 
 ![IOCs — case indicators with match counts, add/import panel](docs/screenshots/iocs.png)
+
+![Login — investigator authentication](docs/screenshots/login.png)
 
 ## What it does
 
@@ -127,6 +133,41 @@ duplicate-safe ingest (re-ingesting the same file never duplicates rows).
 | File-sharing/paste site visits | T1567.002 Exfiltration to Cloud Storage | Exfiltration |
 | Execution/presence in Temp/AppData/Downloads | T1204.002 User Execution: Malicious File | Execution |
 | Amcache binary with no publisher | T1036 Masquerading | Defense Evasion |
+
+### Authentication and roles (Phase 6)
+
+Passwords are hashed with PBKDF2-HMAC-SHA256 (600,000 iterations,
+per-user salt; minimum password length 12). Login returns a bearer
+token; only its SHA-256 hash is stored server-side, sessions expire
+after 12 hours, logout revokes the session, and changing a password
+revokes the user's other sessions. Repeated failed logins are
+throttled per client IP.
+
+| Role | Access |
+|---|---|
+| **Admin** | Everything, including user management |
+| **Analyst** | Cases, evidence ingest/upload, notes/bookmarks, IOCs, exports |
+| **Viewer** | Read-only dashboard access plus CSV/JSON/PDF export |
+
+Access depends on configuration:
+
+- **Users exist:** authentication is required and roles are enforced
+  on every API endpoint.
+- **`DEMO_MODE=true`:** anonymous visitors receive viewer access so
+  the public sample investigation stays explorable; mutation attempts
+  return `403`. Logging in unlocks the account's role.
+- **Local open mode:** with no users and demo mode off, the original
+  local workflow remains open and `/health` reports
+  `auth_enabled:false` with a startup warning. Do not expose this mode
+  publicly.
+
+Bootstrap the first admin by setting `ADMIN_USERNAME` and
+`ADMIN_PASSWORD` before starting the backend against a database with
+no users. The variables are ignored once users exist. Admins can then
+create/deactivate/delete users, change roles and reset passwords from
+the dashboard **Users** tab; users can change their own password from
+the header. The last active admin cannot be deleted, demoted or
+deactivated, and admins cannot delete/deactivate/demote themselves.
 
 ## Architecture
 
@@ -250,10 +291,20 @@ The database defaults to `backend/data/artifacts.db`
 ## API reference
 
 All artifact endpoints accept `case_id` (omitted = Default case).
+When users exist, send `Authorization: Bearer <token>` from login;
+viewer is the minimum role for reads/exports, analyst for mutations,
+and admin for user management. In demo mode, anonymous reads/exports
+are allowed and anonymous mutations return `403`.
 
 | Endpoint | Description |
 |---|---|
-| `GET /health` | Service health check |
+| `GET /health` | Service health, `demo_mode`, `auth_enabled`, `access_mode` |
+| `POST /api/auth/login` | Log in (`{username, password}`) → bearer token + user |
+| `POST /api/auth/logout` | Revoke the current bearer session |
+| `GET /api/auth/me` | Current user / anonymous demo / local-open access state |
+| `POST /api/auth/change-password` | Change own password; revokes other sessions |
+| `GET/POST /api/users` | List/create users (admin only) |
+| `PATCH/DELETE /api/users/{id}` | Change role/active state, reset password, or delete user (admin only) |
 | `GET /api/cases` | List cases with artifact/flagged counts |
 | `POST /api/cases` | Create a case (`{name, description}`) |
 | `GET/PATCH/DELETE /api/cases/{id}` | Read, rename/redescribe, or delete a case (with its artifacts + IOCs) |
@@ -310,6 +361,7 @@ endpoint-artifact-intelligence-dashboard/
 │   ├── requirements.txt
 │   ├── app/
 │   │   ├── main.py          # FastAPI application + routes
+│   │   ├── auth.py          # PBKDF2 passwords, sessions, roles, throttling
 │   │   ├── cli.py           # python -m app.cli ingest|sample|stats
 │   │   ├── models.py        # unified ArtifactRecord model
 │   │   ├── db.py            # SQLite store (cases, dedupe, IOCs, stats)
@@ -343,7 +395,8 @@ endpoint-artifact-intelligence-dashboard/
     │   ├── page.tsx         # dashboard shell: tabs, states, actions
     │   └── globals.css      # Tailwind v4 theme (dark DFIR palette)
     ├── components/
-    │   ├── Header.tsx       # title, backend status, sample/upload
+    │   ├── Header.tsx       # title, case/auth controls, sample/upload
+    │   ├── Auth.tsx         # login, users panel, change password
     │   ├── Overview.tsx     # stat cards, per-source bars, flagged list
     │   ├── Timeline.tsx     # grouped chronological timeline
     │   ├── Explorer.tsx     # search/filter/pagination table
@@ -361,7 +414,7 @@ cd backend
 python -m pytest tests/ -q
 ```
 
-97 tests cover each parser against generated fixtures with known ground
+109 tests cover each parser against generated fixtures with known ground
 truth (including a hand-built OLE compound file for Jump Lists,
 synthetic registry hives, MAM/Xpress round-trips, byte-built $I /
 ShimCache / $MFT fixtures with USA fixup, shell-item BagMRU trees, and
@@ -370,9 +423,12 @@ de-duplication, CSV/JSON/PDF export, every API endpoint, the
 Phase 5 workflow (case CRUD + isolation, Phase 4 database migration,
 notes/bookmarks, the IOC lifecycle — retroactive + ingest-time
 matching, import formats, removal recompute — and ATT&CK mapping),
-and the deployment hardening (DEMO_MODE auto-seed idempotency,
+the deployment hardening (DEMO_MODE auto-seed idempotency,
 CORS_ORIGINS parsing, upload size cap, sample regeneration on a
-fresh clone).
+fresh clone), and Phase 6 authentication (password hashing, bootstrap
+admin, login/logout/session expiry and revocation, inactive users,
+role enforcement, demo anonymous read-only access, local open mode,
+change password, user-management protections and login throttling).
 
 ## Roadmap
 
@@ -402,8 +458,13 @@ fresh clone).
 - **Live demo (deploy-ready):** backend `Dockerfile` + Render
   Blueprint (`render.yaml`), `DEMO_MODE` auto-seed, env-driven CORS
   and upload cap, Vercel frontend — see [DEPLOY.md](DEPLOY.md).
-- **Phase 6 — Ideas:** USN journal, Firefox history, Sigma-style rule
-  packs, multi-host correlation across cases.
+- **Phase 6 — Authentication and roles (done):** PBKDF2 password
+  hashing, hashed bearer sessions (12-hour expiry), admin/analyst/
+  viewer role enforcement, bootstrap admin from environment, login
+  throttling, read-only anonymous demo access, login view, admin
+  Users panel and change-password flow.
+- **Phase 7 — Ideas:** USN journal, Firefox history, Sigma-style rule
+  packs, multi-host correlation across cases, audit trail.
 
 ## Limitations
 
@@ -444,6 +505,13 @@ fresh clone).
 - ATT&CK mapping is one technique per flag rule (the primary
   behaviour); a finding can still represent several techniques in a
   real intrusion chain.
-- Cases are single-user: no authentication, roles, or audit trail —
-  the dashboard is a local investigator tool, not a multi-analyst
-  platform.
+- Authentication is intentionally small: no MFA, SSO, email password
+  reset, per-case ACLs or audit trail yet. Bearer tokens are stored in
+  browser local storage, so a future hardening step could move to
+  HttpOnly cookies with CSRF protection.
+- Login throttling is in-memory and per backend instance/client IP;
+  behind some proxies, users may share an apparent IP. It slows online
+  guessing but is not a substitute for a strong admin password.
+- The public demo is read-only for anonymous visitors, but its
+  fictional sample data and exports are intentionally public. Never
+  upload real evidence to the demo.

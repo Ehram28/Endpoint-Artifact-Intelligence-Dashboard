@@ -21,10 +21,12 @@ import {
 
 export default function ArtifactDetail({
   artifact: initialArtifact,
+  canMutate,
   onClose,
   onUpdated,
 }: {
   artifact: Artifact;
+  canMutate: boolean;
   onClose: () => void;
   onUpdated: (artifact: Artifact) => void;
 }) {
@@ -83,6 +85,7 @@ export default function ArtifactDetail({
               </span>
               <StarButton
                 bookmarked={artifact.bookmarked}
+                disabled={!canMutate}
                 onToggle={() =>
                   void applyUpdate({ bookmarked: !artifact.bookmarked })
                 }
@@ -150,10 +153,16 @@ export default function ArtifactDetail({
               value={note}
               onChange={(e) => setNote(e.target.value)}
               rows={3}
-              placeholder="Add investigation notes for this artifact…"
+              placeholder={
+                canMutate
+                  ? "Add investigation notes for this artifact…"
+                  : "No analyst note. Log in as an analyst to add one."
+              }
+              readOnly={!canMutate}
               className="mt-1.5 w-full rounded border border-line bg-ink px-3 py-2 text-sm text-fg placeholder:text-faint focus:border-accent/60 focus:outline-none"
             />
             <div className="mt-2 flex items-center gap-3">
+              {canMutate && (
               <button
                 type="button"
                 disabled={saving || note === artifact.note}
@@ -162,6 +171,7 @@ export default function ArtifactDetail({
               >
                 {saving ? "Saving…" : "Save note"}
               </button>
+              )}
               {artifact.bookmarked && (
                 <span className="text-xs text-warn">Bookmarked</span>
               )}

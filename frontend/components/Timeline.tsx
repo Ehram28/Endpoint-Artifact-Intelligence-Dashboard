@@ -23,6 +23,7 @@ import {
 } from "./ui";
 
 interface TimelineProps {
+  canMutate: boolean;
   caseId: number;
   refreshKey: number;
   onSelect: (artifact: Artifact) => void;
@@ -64,7 +65,7 @@ function groupTimeline(items: Artifact[]): DateGroup[] {
   }));
 }
 
-export default function Timeline({ caseId, refreshKey, onSelect, onChanged }: TimelineProps) {
+export default function Timeline({ canMutate, caseId, refreshKey, onSelect, onChanged }: TimelineProps) {
   const [items, setItems] = useState<Artifact[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<number | null>(null);
@@ -205,6 +206,7 @@ export default function Timeline({ caseId, refreshKey, onSelect, onChanged }: Ti
                               <span className="ms-auto flex items-center gap-1">
                                 <StarButton
                                   bookmarked={item.bookmarked}
+                                  disabled={!canMutate}
                                   onToggle={() =>
                                     void handleToggleBookmark(item)
                                   }

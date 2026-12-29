@@ -25,3 +25,10 @@ services:
       # under Environment, then redeploy.
       - key: CORS_ORIGINS
         sync: false
+      # Bootstrap the first admin on a fresh database. Set both in
+      # Render; never commit the password. They are ignored once any
+      # user exists in the current database.
+      - key: ADMIN_USERNAME
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false

@@ -6,7 +6,7 @@
  */
 
 import { useRef, useState } from "react";
-import { API_BASE, type CaseInfo } from "@/lib/api";
+import { API_BASE, type AuthState, type CaseInfo } from "@/lib/api";
 
 export interface ActionResult {
   kind: "success" | "error";
@@ -15,6 +15,11 @@ export interface ActionResult {
 
 interface HeaderProps {
   online: boolean | null; // null = first check not finished yet
+  authState: AuthState | null;
+  canMutate: boolean;
+  onLogin: () => void;
+  onLogout: () => void;
+  onChangePassword: () => void;
   busy: boolean;
   cases: CaseInfo[];
   caseId: number | null;
@@ -29,6 +34,11 @@ interface HeaderProps {
 
 export default function Header({
   online,
+  authState,
+  canMutate,
+  onLogin,
+  onLogout,
+  onChangePassword,
   busy,
   cases,
   caseId,
@@ -98,6 +108,7 @@ export default function Header({
 
         <div className="ms-auto flex flex-wrap items-center gap-2.5">
           {/* Case switcher */}
+          {authState && (
           <label className="inline-flex items-center gap-2 text-sm text-muted">
             <span className="font-mono text-[11px] tracking-wide text-faint uppercase">
               Case
@@ -116,6 +127,9 @@ export default function Header({
               ))}
             </select>
           </label>
+          )}
+          {canMutate && (
+            <>
           <button
             type="button"
             onClick={() => setDialog("new")}
@@ -134,6 +148,9 @@ export default function Header({
           >
             Delete case
           </button>
+
+            </>
+          )}
 
           <span
             className="inline-flex items-center gap-2 rounded border border-line bg-ink px-2.5 py-1.5 font-mono text-xs text-muted"
@@ -156,6 +173,8 @@ export default function Header({
                 : "Backend offline"}
           </span>
 
+          {canMutate && (
+            <>
           <button
             type="button"
             onClick={onLoadSample}
@@ -188,6 +207,9 @@ export default function Header({
           >
             Upload evidence
           </button>
+            </>
+          )}
+          {authState && (
           <button
             type="button"
             onClick={onDownloadReport}
@@ -197,6 +219,43 @@ export default function Header({
           >
             {reportBusy ? "Building PDF…" : "PDF report"}
           </button>
+          )}
+          {authState?.authenticated && authState.user ? (
+            <span className="inline-flex flex-wrap items-center gap-2">
+              <span className="rounded border border-accent-dim bg-accent-dim/20 px-2.5 py-1.5 font-mono text-xs text-accent">
+                {authState.user.username} · {authState.user.role}
+              </span>
+              <button
+                type="button"
+                onClick={onChangePassword}
+                className="rounded border border-line bg-panel2 px-2.5 py-1.5 text-sm font-medium text-fg transition-colors hover:border-accent/50"
+              >
+                Change password
+              </button>
+              <button
+                type="button"
+                onClick={onLogout}
+                className="rounded border border-line bg-panel2 px-2.5 py-1.5 text-sm font-medium text-fg transition-colors hover:border-danger/50 hover:text-danger"
+              >
+                Log out
+              </button>
+            </span>
+          ) : authState?.access_mode === "demo" ? (
+            <button
+              type="button"
+              onClick={onLogin}
+              className="rounded border border-accent-dim bg-accent-dim/30 px-3 py-1.5 text-sm font-medium text-accent transition-colors hover:bg-accent-dim/50"
+            >
+              Log in
+            </button>
+          ) : authState?.access_mode === "open_local" ? (
+            <span
+              className="rounded border border-warn/40 bg-warn/10 px-2.5 py-1.5 font-mono text-xs text-warn"
+              title="No users are configured; this local instance is open."
+            >
+              Local open mode
+            </span>
+          ) : null}
           <input
             ref={fileInput}
             type="file"
