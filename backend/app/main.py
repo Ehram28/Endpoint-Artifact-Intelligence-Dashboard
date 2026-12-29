@@ -7,6 +7,18 @@ Phase 5: every artifact query is scoped to a case (``case_id`` query
 parameter; omitted means the Default case). Cases and IOCs have their
 own CRUD endpoints; artifacts support analyst notes + bookmarks via
 PATCH.
+
+Deployment (see DEPLOY.md) is env-driven; local behaviour is the
+default when nothing is set:
+
+- ``DEMO_MODE=true`` — on startup, auto-load the sample scenario if
+  the DB has no sample case yet (public demo is never empty).
+- ``CORS_ORIGINS`` — comma-separated extra allowed origins (the
+  deployed frontend URL). Localhost origins are always allowed.
+- ``MAX_UPLOAD_MB`` — ingest upload size cap (default 25).
+- ``EAID_DB_PATH`` — SQLite database path override.
+- ``PORT`` — read by the container start command, not the app:
+  ``uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}``
 """
 
 from __future__ import annotations
@@ -21,7 +33,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from .db import ArtifactStore, CaseError
+from .db import SAMPLE_CASE_NAME, ArtifactStore, CaseError
 from .export import records_to_csv, records_to_json
 from .ingest import ingest_file
 from .iocs import IocError, parse_ioc_import
@@ -29,6 +41,34 @@ from .report import build_pdf_report
 from .sample import load_sample_data
 
 DEFAULT_DB = Path(__file__).resolve().parent.parent / "data" / "artifacts.db"
+
+LOCALHOST_ORIGIN_REGEX = r"http://(localhost|127\.0\.0\.1)(:\d+)?"
+DEFAULT_MAX_UPLOAD_MB = 25
+
+
+def env_flag(name: str) -> bool:
+    """True when env var *name* is set to a truthy value."""
+    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def parse_cors_origins(value: str | None) -> list[str]:
+    """Parse the comma-separated CORS_ORIGINS env var into origins."""
+    if not value:
+        return []
+    return [origin.strip().rstrip("/") for origin in value.split(",")
+            if origin.strip()]
+
+
+def max_upload_bytes() -> int:
+    """Ingest upload cap from MAX_UPLOAD_MB (default 25 MB)."""
+    raw = os.environ.get("MAX_UPLOAD_MB", "").strip()
+    try:
+        megabytes = float(raw) if raw else DEFAULT_MAX_UPLOAD_MB
+    except ValueError:
+        megabytes = DEFAULT_MAX_UPLOAD_MB
+    if megabytes <= 0:
+        megabytes = DEFAULT_MAX_UPLOAD_MB
+    return int(megabytes * 1024 * 1024)
 
 
 class CaseCreate(BaseModel):
@@ -64,10 +104,12 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
         description="DFIR artifact collection, normalisation and timeline API",
         version="0.5.0",
     )
-    # Localhost frontend development (Next.js dashboard).
+    # Localhost frontend development always works; deployed frontends
+    # are added via CORS_ORIGINS (comma-separated, see DEPLOY.md).
     app.add_middleware(
         CORSMiddleware,
-        allow_origin_regex=r"http://(localhost|127\.0\.0\.1)(:\d+)?",
+        allow_origins=parse_cors_origins(os.environ.get("CORS_ORIGINS")),
+        allow_origin_regex=LOCALHOST_ORIGIN_REGEX,
         allow_methods=["*"],
         allow_headers=["*"],
     )
@@ -77,6 +119,17 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     )
     app.state.store = store
 
+    if env_flag("DEMO_MODE"):
+        # Public demo: never serve an empty dashboard. Seed the sample
+        # scenario once; restarts against the same DB are a no-op
+        # (and load_sample_data itself dedupes, so this is safe even
+        # if the case exists but is somehow empty of IOCs).
+        has_sample_case = any(
+            case["name"] == SAMPLE_CASE_NAME for case in store.list_cases()
+        )
+        if not has_sample_case:
+            load_sample_data(store)
+
     def resolve_case(case_id: int | None) -> int:
         try:
             return store.resolve_case_id(case_id)
@@ -85,7 +138,11 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
 
     @app.get("/health")
     def health() -> dict:
-        return {"status": "ok", "service": "endpoint-artifact-intelligence-dashboard"}
+        return {
+            "status": "ok",
+            "service": "endpoint-artifact-intelligence-dashboard",
+            "demo_mode": env_flag("DEMO_MODE"),
+        }
 
     # -- cases ------------------------------------------------------------
 
@@ -304,9 +361,23 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
     ) -> dict:
         resolved = resolve_case(case_id)
         suffix = Path(file.filename or "upload").suffix
+        cap = max_upload_bytes()
         with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-            tmp.write(await file.read())
             tmp_path = Path(tmp.name)
+            written = 0
+            while chunk := await file.read(1024 * 1024):
+                written += len(chunk)
+                if written > cap:
+                    tmp_path.unlink(missing_ok=True)
+                    raise HTTPException(
+                        status_code=413,
+                        detail=(
+                            f"Upload too large: limit is "
+                            f"{cap // (1024 * 1024)} MB "
+                            f"(MAX_UPLOAD_MB)"
+                        ),
+                    )
+                tmp.write(chunk)
         try:
             # Keep the original filename visible in stored records.
             named_path = tmp_path.with_name(file.filename or tmp_path.name)

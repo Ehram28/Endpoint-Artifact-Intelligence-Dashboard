@@ -248,11 +248,125 @@ def write_browser_history(path: Path, visits: list[dict]) -> Path:
 # Scenario
 # ----------------------------------------------------------------------
 
+def _binary_sample_writers(base_dir: Path) -> list:
+    """(path, writer) pairs for the binary sample evidence files.
+
+    The writers are deterministic, so regenerating a missing file
+    reproduces identical records (dedupe hashes stay stable). This
+    matters on a fresh clone / container deploy, where only the JSON
+    sample sets are present and the binaries must be rebuilt.
+    """
+    office = r"C:\Program Files\Microsoft Office\root\Office16"
+    system32 = r"C:\Windows\System32"
+    prefetch = base_dir / "Prefetch"
+    recent = base_dir / "Recent"
+    return [
+        # --- Prefetch: two normal apps + one suspicious download run
+        (
+            prefetch / "OUTLOOK.EXE-1A2B3C4D.pf",
+            lambda: write_prefetch(
+                prefetch / "OUTLOOK.EXE-1A2B3C4D.pf",
+                "OUTLOOK.EXE",
+                run_count=142,
+                last_run_times=[_dt(9, 40), _dt(9, 5, day=17),
+                                _dt(9, 12, day=16)],
+                referenced_paths=[rf"{office}\OUTLOOK.EXE",
+                                  rf"{system32}\NTDLL.DLL",
+                                  rf"{system32}\KERNEL32.DLL"],
+            ),
+        ),
+        (
+            prefetch / "EXCEL.EXE-5E6F7A8B.pf",
+            lambda: write_prefetch(
+                prefetch / "EXCEL.EXE-5E6F7A8B.pf",
+                "EXCEL.EXE",
+                run_count=87,
+                last_run_times=[_dt(11, 5), _dt(14, 22, day=17)],
+                referenced_paths=[rf"{office}\EXCEL.EXE",
+                                  rf"{system32}\NTDLL.DLL"],
+            ),
+        ),
+        (
+            prefetch / "INVOICE_VIEWER.EXE-9C8D7E6F.pf",
+            lambda: write_prefetch(
+                prefetch / "INVOICE_VIEWER.EXE-9C8D7E6F.pf",
+                "INVOICE_VIEWER.EXE",
+                run_count=1,
+                last_run_times=[_dt(23, 31)],
+                referenced_paths=[
+                    rf"C:\Users\{USER}\Downloads\INVOICE_VIEWER.EXE",
+                    rf"{system32}\NTDLL.DLL",
+                    rf"C:\Users\{USER}\AppData\Local\Temp\update_cache.dll",
+                ],
+            ),
+        ),
+        # --- Shortcuts: normal document, USB target, Downloads exe
+        (
+            recent / "Q4_Budget_Report.lnk",
+            lambda: write_lnk(
+                recent / "Q4_Budget_Report.lnk",
+                rf"C:\Users\{USER}\Documents\Q4_Budget_Report.xlsx",
+                creation=_dt(13, 30), access=_dt(13, 30), write=_dt(13, 28),
+                target_size=248_120, drive_type=3, volume_label="Windows",
+                working_directory=rf"C:\Users\{USER}\Documents",
+            ),
+        ),
+        (
+            recent / "client_data_2026.lnk",
+            lambda: write_lnk(
+                recent / "client_data_2026.lnk",
+                r"E:\backup\client_data_2026.zip",
+                creation=_dt(23, 35), access=_dt(23, 35), write=_dt(23, 34),
+                target_size=84_221_952, drive_type=2,
+                volume_label="USB BACKUP",
+                volume_serial=0x77AA10FE,
+            ),
+        ),
+        (
+            recent / "INVOICE_VIEWER.lnk",
+            lambda: write_lnk(
+                recent / "INVOICE_VIEWER.lnk",
+                rf"C:\Users\{USER}\Downloads\INVOICE_VIEWER.EXE",
+                creation=_dt(23, 37), access=_dt(23, 37), write=_dt(23, 30),
+                target_size=1_204_224, drive_type=3, volume_label="Windows",
+                working_directory=rf"C:\Users\{USER}\Downloads",
+            ),
+        ),
+        # --- Browser history: normal work + late-night file-sharing
+        (
+            base_dir / "History",
+            lambda: write_browser_history(
+                base_dir / "History",
+                [
+                    {"url": "https://intranet.example-corp.local/dashboard",
+                     "title": "Finance Dashboard", "visit_count": 14,
+                     "visited_at": _dt(9, 15)},
+                    {"url": "https://www.bbc.com/news",
+                     "title": "BBC News", "visit_count": 3,
+                     "visited_at": _dt(10, 22)},
+                    {"url": "https://learn.microsoft.com/en-us/windows/security/",
+                     "title": "Windows security documentation",
+                     "visit_count": 2, "visited_at": _dt(15, 45)},
+                    {"url": "https://mega.nz/folder/sample-archive",
+                     "title": "MEGA", "visit_count": 1,
+                     "visited_at": _dt(23, 24)},
+                    {"url": "https://pastebin.com/raw/sample-notes",
+                     "title": "Pastebin", "visit_count": 1,
+                     "visited_at": _dt(23, 26)},
+                ],
+            ),
+        ),
+    ]
+
+
 def generate_sample_data(base_dir: Path = SAMPLE_DIR, force: bool = False) -> Path:
     """Generate the sample evidence set under *base_dir*.
 
     Existing files are kept (so re-loading never duplicates records)
-    unless *force* is set.
+    unless *force* is set. Missing files — including the binary
+    Prefetch/LNK/History set, which is not in version control — are
+    always regenerated, so a fresh clone or container deploy still
+    produces the full scenario.
     """
     marker = base_dir / "logon_events.json"
     json_sets = {
@@ -265,89 +379,24 @@ def generate_sample_data(base_dir: Path = SAMPLE_DIR, force: bool = False) -> Pa
         "mft_events.json": _mft_events,
         "win_timeline_events.json": _win_timeline_events,
     }
+    base_dir.mkdir(parents=True, exist_ok=True)
     if marker.exists() and not force:
         # Earlier sample already generated: keep existing files byte-
-        # for-byte (dedupe hashes stay stable), only add missing sets.
+        # for-byte (dedupe hashes stay stable), only add missing sets
+        # and missing binary evidence files.
         for filename, builder in json_sets.items():
             target = base_dir / filename
             if not target.exists():
                 target.write_text(
                     json.dumps(builder(), indent=2), encoding="utf-8"
                 )
+        for path, writer in _binary_sample_writers(base_dir):
+            if not path.exists():
+                writer()
         return base_dir
-    base_dir.mkdir(parents=True, exist_ok=True)
 
-    office = r"C:\Program Files\Microsoft Office\root\Office16"
-    system32 = r"C:\Windows\System32"
-
-    # --- Prefetch: two normal apps + one suspicious download execution
-    write_prefetch(
-        base_dir / "Prefetch" / "OUTLOOK.EXE-1A2B3C4D.pf",
-        "OUTLOOK.EXE",
-        run_count=142,
-        last_run_times=[_dt(9, 40), _dt(9, 5, day=17), _dt(9, 12, day=16)],
-        referenced_paths=[rf"{office}\OUTLOOK.EXE", rf"{system32}\NTDLL.DLL",
-                          rf"{system32}\KERNEL32.DLL"],
-    )
-    write_prefetch(
-        base_dir / "Prefetch" / "EXCEL.EXE-5E6F7A8B.pf",
-        "EXCEL.EXE",
-        run_count=87,
-        last_run_times=[_dt(11, 5), _dt(14, 22, day=17)],
-        referenced_paths=[rf"{office}\EXCEL.EXE", rf"{system32}\NTDLL.DLL"],
-    )
-    write_prefetch(
-        base_dir / "Prefetch" / "INVOICE_VIEWER.EXE-9C8D7E6F.pf",
-        "INVOICE_VIEWER.EXE",
-        run_count=1,
-        last_run_times=[_dt(23, 31)],
-        referenced_paths=[
-            rf"C:\Users\{USER}\Downloads\INVOICE_VIEWER.EXE",
-            rf"{system32}\NTDLL.DLL",
-            rf"C:\Users\{USER}\AppData\Local\Temp\update_cache.dll",
-        ],
-    )
-
-    # --- Shortcuts: normal document, USB target, Downloads executable
-    write_lnk(
-        base_dir / "Recent" / "Q4_Budget_Report.lnk",
-        rf"C:\Users\{USER}\Documents\Q4_Budget_Report.xlsx",
-        creation=_dt(13, 30), access=_dt(13, 30), write=_dt(13, 28),
-        target_size=248_120, drive_type=3, volume_label="Windows",
-        working_directory=rf"C:\Users\{USER}\Documents",
-    )
-    write_lnk(
-        base_dir / "Recent" / "client_data_2026.lnk",
-        r"E:\backup\client_data_2026.zip",
-        creation=_dt(23, 35), access=_dt(23, 35), write=_dt(23, 34),
-        target_size=84_221_952, drive_type=2, volume_label="USB BACKUP",
-        volume_serial=0x77AA10FE,
-    )
-    write_lnk(
-        base_dir / "Recent" / "INVOICE_VIEWER.lnk",
-        rf"C:\Users\{USER}\Downloads\INVOICE_VIEWER.EXE",
-        creation=_dt(23, 37), access=_dt(23, 37), write=_dt(23, 30),
-        target_size=1_204_224, drive_type=3, volume_label="Windows",
-        working_directory=rf"C:\Users\{USER}\Downloads",
-    )
-
-    # --- Browser history: normal work + late-night file-sharing/paste
-    write_browser_history(
-        base_dir / "History",
-        [
-            {"url": "https://intranet.example-corp.local/dashboard",
-             "title": "Finance Dashboard", "visit_count": 14, "visited_at": _dt(9, 15)},
-            {"url": "https://www.bbc.com/news",
-             "title": "BBC News", "visit_count": 3, "visited_at": _dt(10, 22)},
-            {"url": "https://learn.microsoft.com/en-us/windows/security/",
-             "title": "Windows security documentation", "visit_count": 2,
-             "visited_at": _dt(15, 45)},
-            {"url": "https://mega.nz/folder/sample-archive",
-             "title": "MEGA", "visit_count": 1, "visited_at": _dt(23, 24)},
-            {"url": "https://pastebin.com/raw/sample-notes",
-             "title": "Pastebin", "visit_count": 1, "visited_at": _dt(23, 26)},
-        ],
-    )
+    for _path, writer in _binary_sample_writers(base_dir):
+        writer()
 
     # --- Logon events: normal day, then after-hours burst + RDP success
     def event(event_id, hour, minute, logon_type, ip):

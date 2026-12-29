@@ -437,8 +437,10 @@ function OfflineState() {
       <h2 className="mt-3 text-lg font-semibold text-fg">Backend offline</h2>
       <p className="mt-1.5 text-sm text-muted">
         The dashboard cannot reach the API at{" "}
-        <span className="font-mono text-fg">{API_BASE}</span>. Start the
-        backend, then this page reconnects automatically:
+        <span className="font-mono text-fg">{API_BASE}</span>. If this is
+        the public demo, the free demo server may be waking up — that can
+        take about a minute, and this page reconnects automatically.
+        Running locally? Start the backend:
       </p>
       <pre className="mt-4 overflow-x-auto rounded border border-line bg-ink px-4 py-3 text-left font-mono text-[13px] text-accent">
         {`cd backend\nuvicorn app.main:app --port 8000`}

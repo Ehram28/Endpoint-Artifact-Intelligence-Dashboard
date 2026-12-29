@@ -1,0 +1,27 @@
+# Render Blueprint for the live-demo backend (see DEPLOY.md).
+# Frontend is deployed separately on Vercel from frontend/.
+services:
+  - type: web
+    name: endpoint-artifact-dashboard-api
+    runtime: docker
+    plan: free
+    # Dockerfile lives in backend/; build context is that folder.
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /health
+    envVars:
+      # Auto-seed the sample investigation on startup so the public
+      # demo is never empty (free-tier disk is ephemeral).
+      - key: DEMO_MODE
+        value: "true"
+      # Evidence upload cap for the public demo.
+      - key: MAX_UPLOAD_MB
+        value: "25"
+      # Fill in AFTER the Vercel deploy: the frontend origin, e.g.
+      # https://endpoint-artifact-dashboard.vercel.app
+      # (comma-separated if there are several; no trailing slash).
+      # Render will prompt for this value during Blueprint setup —
+      # it can be left blank first and set later in the dashboard
+      # under Environment, then redeploy.
+      - key: CORS_ORIGINS
+        sync: false

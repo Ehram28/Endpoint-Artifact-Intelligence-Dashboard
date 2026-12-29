@@ -15,6 +15,17 @@ parsers — twelve artifact sources in one timeline. Phase 5 adds the
 investigator workflow: multi-case management, analyst notes and
 bookmarks, IOC matching, and MITRE ATT&CK technique mapping.
 
+## Live demo
+
+**Demo:** _link coming soon — deploy in progress_
+(`https://endpoint-artifact-dashboard.vercel.app`)
+
+The public demo runs the Next.js frontend on Vercel and the FastAPI
+backend on Render's free tier with `DEMO_MODE=true`, so the sample
+investigation (40 artifacts, 23 flagged) is loaded automatically.
+First visit may take about a minute while the free backend wakes up.
+Deployment steps: [DEPLOY.md](DEPLOY.md).
+
 ## Screenshots
 
 ![Overview — totals, per-source counts and flagged activity](docs/screenshots/overview.png)
@@ -350,15 +361,18 @@ cd backend
 python -m pytest tests/ -q
 ```
 
-88 tests cover each parser against generated fixtures with known ground
+97 tests cover each parser against generated fixtures with known ground
 truth (including a hand-built OLE compound file for Jump Lists,
 synthetic registry hives, MAM/Xpress round-trips, byte-built $I /
 ShimCache / $MFT fixtures with USA fixup, shell-item BagMRU trees, and
 an ActivitiesCache.db with a live WAL), the flag rules, ingest
-de-duplication, CSV/JSON/PDF export, every API endpoint, and the
-Phase 5 workflow: case CRUD + isolation, Phase 4 database migration,
-notes/bookmarks, the IOC lifecycle (retroactive + ingest-time
-matching, import formats, removal recompute), and ATT&CK mapping.
+de-duplication, CSV/JSON/PDF export, every API endpoint, the
+Phase 5 workflow (case CRUD + isolation, Phase 4 database migration,
+notes/bookmarks, the IOC lifecycle — retroactive + ingest-time
+matching, import formats, removal recompute — and ATT&CK mapping),
+and the deployment hardening (DEMO_MODE auto-seed idempotency,
+CORS_ORIGINS parsing, upload size cap, sample regeneration on a
+fresh clone).
 
 ## Roadmap
 
@@ -385,8 +399,11 @@ matching, import formats, removal recompute), and ATT&CK mapping.
   ATT&CK mapping for every flag rule (chips, Overview summary, PDF
   table). Sample scenario now 40 artifacts, 23 flagged with seeded
   IOCs.
+- **Live demo (deploy-ready):** backend `Dockerfile` + Render
+  Blueprint (`render.yaml`), `DEMO_MODE` auto-seed, env-driven CORS
+  and upload cap, Vercel frontend — see [DEPLOY.md](DEPLOY.md).
 - **Phase 6 — Ideas:** USN journal, Firefox history, Sigma-style rule
-  packs, multi-host correlation across cases, live demo hosting.
+  packs, multi-host correlation across cases.
 
 ## Limitations
 
