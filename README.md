@@ -22,13 +22,13 @@ dashboard with cases, IOC matching, analyst notes and PDF reporting.
 *Read-only sample investigation, loaded automatically — no login needed.
 The free demo backend may take ~1 minute to wake up on first visit.*
 
-[![Sample investigation](https://img.shields.io/badge/Sample_Investigation-1f2937?style=flat-square)](#the-sample-investigation)
-[![Screenshots](https://img.shields.io/badge/Screenshots-1f2937?style=flat-square)](#screenshots)
-[![Parsers](https://img.shields.io/badge/Parsers-1f2937?style=flat-square)](#artifact-parsers)
-[![Detection](https://img.shields.io/badge/Detection-1f2937?style=flat-square)](#detection-explainable-flags--mitre-attck)
-[![Quick start](https://img.shields.io/badge/Quick_Start-1f2937?style=flat-square)](#quick-start)
-[![API](https://img.shields.io/badge/API-1f2937?style=flat-square)](#api-reference)
-[![Roadmap](https://img.shields.io/badge/Roadmap-1f2937?style=flat-square)](#roadmap)
+[![Sample investigation](https://img.shields.io/badge/Sample_Investigation-059669?style=flat-square)](#the-sample-investigation)
+[![Screenshots](https://img.shields.io/badge/Screenshots-059669?style=flat-square)](#screenshots)
+[![Parsers](https://img.shields.io/badge/Parsers-059669?style=flat-square)](#artifact-parsers)
+[![Detection](https://img.shields.io/badge/Detection-059669?style=flat-square)](#detection-explainable-flags--mitre-attck)
+[![Quick start](https://img.shields.io/badge/Quick_Start-059669?style=flat-square)](#quick-start)
+[![API](https://img.shields.io/badge/API-059669?style=flat-square)](#api-reference)
+[![Roadmap](https://img.shields.io/badge/Roadmap-059669?style=flat-square)](#roadmap)
 
 </div>
 
