@@ -34,6 +34,7 @@ The free demo backend may take ~1 minute to wake up on first visit.*
 [![Quick start](https://img.shields.io/badge/Quick_Start-059669?style=flat-square)](#quick-start)
 [![API](https://img.shields.io/badge/API-059669?style=flat-square)](#api-reference)
 [![Roadmap](https://img.shields.io/badge/Roadmap-059669?style=flat-square)](#roadmap)
+[![Documentation](https://img.shields.io/badge/Documentation-PDF-059669?style=flat-square)](docs/documentation/Endpoint_Artifact_Intelligence_Dashboard_Documentation.pdf)
 
 </div>
 
