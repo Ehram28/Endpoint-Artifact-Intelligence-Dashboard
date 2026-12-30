@@ -10,6 +10,7 @@ mapped to MITRE ATT&CK, and presents the evidence in an investigator
 dashboard with cases, IOC matching, analyst notes and PDF reporting.
 
 [![Live Demo](https://img.shields.io/badge/Live_Demo-Open_Dashboard-10b981?style=for-the-badge)](https://endpoint-artifact-intelligence-dash.vercel.app)
+[![Status](https://img.shields.io/badge/Status-In_Progress-f59e0b?style=for-the-badge)](#roadmap)
 [![Tests](https://img.shields.io/badge/Tests-109_passing-10b981?style=for-the-badge)](#tests)
 [![Python](https://img.shields.io/badge/Python-3.11+-3776AB?style=for-the-badge&logo=python&logoColor=white)](#quick-start)
 [![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white)](#architecture)
@@ -21,6 +22,10 @@ dashboard with cases, IOC matching, analyst notes and PDF reporting.
 
 *Read-only sample investigation, loaded automatically — no login needed.
 The free demo backend may take ~1 minute to wake up on first visit.*
+
+> 🚧 **Status: In progress** — actively developed. Core phases and the live
+> demo are complete; validating the parsers against real Windows evidence is
+> the next milestone (see [Roadmap](#roadmap) and [Limitations](#limitations)).
 
 [![Sample investigation](https://img.shields.io/badge/Sample_Investigation-059669?style=flat-square)](#the-sample-investigation)
 [![Screenshots](https://img.shields.io/badge/Screenshots-059669?style=flat-square)](#screenshots)
