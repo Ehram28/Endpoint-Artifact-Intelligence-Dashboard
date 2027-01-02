@@ -616,7 +616,7 @@ Honest edges of the current build:
 Science and Technology (MUST), focused on cybersecurity and digital
 forensics (DFIR).
 
-[![Portfolio](https://img.shields.io/badge/Portfolio-10b981?style=for-the-badge&logo=vercel&logoColor=white)](https://portfolio-rho-blue-12.vercel.app/)
+[![Portfolio](https://img.shields.io/badge/Portfolio-10b981?style=for-the-badge&logo=vercel&logoColor=white)](https://ehram-portfolio.vercel.app/)
 [![LinkedIn](https://img.shields.io/badge/LinkedIn-0A66C2?style=for-the-badge&logo=linkedin&logoColor=white)](https://www.linkedin.com/in/ehram0605)
 [![GitHub](https://img.shields.io/badge/GitHub-Ehram28-181717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Ehram28)
 [![Live Demo](https://img.shields.io/badge/Live_Demo-Open_Dashboard-10b981?style=for-the-badge)](https://endpoint-artifact-intelligence-dash.vercel.app)
